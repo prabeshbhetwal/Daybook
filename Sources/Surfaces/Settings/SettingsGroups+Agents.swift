@@ -72,7 +72,11 @@ extension SettingsGroups {
     /// The limits, said plainly: the screen has to be on, and a run left
     /// going overnight is not a night's work.
     private var agentExplanation: String {
-        var text = "Works only while the screen is on and unlocked."
+        #if MAS_BUILD
+        var text = "Focus sessions count agent work only while the screen is on and unlocked."
+        #else
+        var text = "Connected T3 Code runs are recorded in Agent History while this Mac is awake, including when the screen is locked."
+        #endif
         if !FocusConstants.isNever(model.longAwayCap) {
             text += " After \(Tokens.duration(model.longAwayCap)) without input, you count as gone."
         }

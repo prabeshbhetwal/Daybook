@@ -122,8 +122,10 @@ enum AgentAttribution {
             if let name = item.workspace?.displayName { namesByKey[key] = name }
             let span = DateInterval(start: item.start, end: item.end)
             switch (item.kind, item.certainty) {
-            case (.working, _):
+            case (.working, .confirmed):
                 workByKey[key, default: []].append(span)
+            case (.working, .uncertainEnded):
+                break
             case (.waiting, .confirmed):
                 confirmedWaitByKey[key, default: []].append(span)
             case (.waiting, .uncertainEnded):

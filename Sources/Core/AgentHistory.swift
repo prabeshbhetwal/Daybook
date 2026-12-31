@@ -548,10 +548,7 @@ enum AgentHistory {
     static func limitations(lane: AgentHistoryLaneTotals,
                             adaptersEnabled: Bool,
                             adapter: AgentHistoryAdapterTotals) -> [String] {
-        var lines: [String] = [
-            "Agent time stays apart from your own time. Time you both worked is counted once.",
-            "In a session, agent work counts only while the screen is on and unlocked."
-        ]
+        var lines = ["Agent time stays apart from your own time. Time you both worked is counted once."]
         if !lane.recorded {
             lines.append("Sessions from before Daybook recorded agent time show none, rather than 0m.")
         }

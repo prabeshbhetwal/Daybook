@@ -213,8 +213,8 @@ extension SessionStore {
         }
         return corrections.compactMap { correction -> DailyReviewCorrection? in
             let onDay: Bool
-            if let made = correction.madeAt {
-                onDay = calendar.isDate(made, inSameDayAs: day)
+            if let date = correction.noticeDate {
+                onDay = calendar.isDate(date, inSameDayAs: day)
             } else if correction.restructure == .removal, let range = correction.removedRange {
                 onDay = dailyReviewDayOverlaps(range, day: day, calendar: calendar)
             } else {

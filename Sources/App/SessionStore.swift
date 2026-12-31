@@ -614,6 +614,9 @@ final class SessionStore: ObservableObject {
     /// Set by the coordinator from the lock notifications. While the screen is
     /// locked, no HID reading counts as presence.
     var screenLocked = false
+    /// Set by the coordinator on system sleep/wake. Unlike a screen lock or dark
+    /// display, true machine sleep suspends background agents too.
+    var machineSleeping = false
     /// Raised while the screen is thought locked and there is input. The unlock
     /// notice can go missing, and nothing else would count until the next lock.
     var onInputWhileLocked: (() -> Void)?

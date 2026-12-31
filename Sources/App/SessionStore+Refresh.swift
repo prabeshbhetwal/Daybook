@@ -86,6 +86,9 @@ extension SessionStore {
         // A silent tool can leave work or an approval open even when the
         // person has no focus session and app recording is off.
         if hasAgentActivitySurfaceContent { return true }
+        // T3 Code polling and open outside-session runs keep observing while
+        // the Mac is awake, including behind a screen lock or dark display.
+        if hasBackgroundAgentTickerNeed { return true }
         // A break counts down, and ends, on this ticker, with a session
         // paused beneath it or none at all.
         if isOnBreak { return true }
@@ -216,7 +219,8 @@ extension SessionStore {
         let showsAgentLane = lane != nil
             && (agentElapsed > 0 || engine.store.agentQuietPolicy.keepsSessionRunning || engine.isHandedOff)
         if clock.showsAgentLane != showsAgentLane { clock.showsAgentLane = showsAgentLane }
-        let isT3Working = agentKeepsSession && agentActivity?.hasFreshT3Work(at: moment) == true
+        let isT3Working = agentKeepsSession && !screenLocked && readDisplayAwake()
+            && !presenceGate.isAwaitingConfirmation && agentActivity?.hasFreshT3Work(at: moment) == true
         if clock.isT3Working != isT3Working { clock.isT3Working = isT3Working }
         publish(\.isHandedOff, engine.isHandedOff)
         publish(\.offersHandOff, engine.store.offersHandOff)
@@ -320,7 +324,9 @@ extension SessionStore {
             // Open tails genuinely advance each second; an idle archive does
             // not. Keep live data current without republishing large unchanged
             // Dashboard/History read models at rest.
-            let hasLiveTail = engine.state != .idle || tracker?.currentBundleID != nil
+            let hasLiveAgentTail = hasAgentActivitySurfaceContent
+                || agentActivity?.hasOpenOutsideAgentWork == true
+            let hasLiveTail = engine.state != .idle || tracker?.currentBundleID != nil || hasLiveAgentTail
             if hasLiveTail && dashboardVisible { dashboardLiveTailRefreshPending = true }
             // History prints whole minutes over a long record, so its open day
             // moves with the minute, not the second.

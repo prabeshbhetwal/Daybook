@@ -107,6 +107,22 @@ final class AgentActivityModel: ObservableObject {
     private var t3LastAttempt: Date?
     private var t3LastConfirmation: Date?
     private var t3WorkSince: Date?
+    /// Tolerance for transient SQLite WAL lock contention during parallel
+    /// multi-project runs; an explicit `.idle` reading still clears at once.
+    private let t3FreshnessWindow: TimeInterval = 30
+    private let t3PollInterval: TimeInterval = 5
+    /// Periodic checkpoint length so long background runs survive crashes.
+    private let t3CheckpointInterval: TimeInterval = 5 * 60
+
+    private struct T3ActiveRun {
+        var id = UUID()
+        let turnID: String
+        var workspace: AgentWorkspace?
+        var startedAt: Date
+        var segmentStart: Date
+        var lastConfirmed: Date
+    }
+    private var t3ActiveRuns: [String: T3ActiveRun] = [:]
 
     var t3InFlightReadCount: Int { t3InFlightCount }
     #endif
@@ -119,6 +135,7 @@ final class AgentActivityModel: ObservableObject {
     private(set) var pruneAttemptCount = 0
     private var lastTickSecond: Int = 0
     private var publishedArchiveRevision = -1
+    private var publishedT3Enabled = false
 
     /// Agent work seen while no session runs, one stretch per source.
     private struct OutsideRun {
@@ -394,7 +411,13 @@ final class AgentActivityModel: ObservableObject {
         if installErrors[id] != nil {
             return "Needs manual setup"
         }
-        if id == AgentAdapterRegistry.t3CodeID && hasFreshT3Work(at: moment ?? now()) { return "Working" }
+        #if !MAS_BUILD
+        if id == AgentAdapterRegistry.t3CodeID {
+            let activeT3 = activeT3TurnCount(at: moment ?? now())
+            if activeT3 > 0 { return activeT3 == 1 ? "Working" : "\(activeT3) working" }
+            return "Ready"
+        }
+        #endif
         let waiting = engine.waitingSessionCount(forAdapterID: id)
         if waiting > 0 {
             let needsInput = attentionItems.contains { $0.adapterID == id && $0.primaryWaitKind == .input }
@@ -641,6 +664,28 @@ final class AgentActivityModel: ObservableObject {
         bumpClearGeneration()
         outsideRuns = [:]
         outsideSince = nil
+        #if !MAS_BUILD
+        t3TrackingGeneration &+= 1
+        if hasFreshT3Work(at: clearMoment) {
+            for (turnID, var run) in t3ActiveRuns {
+                run.id = UUID()
+                run.startedAt = max(run.startedAt, effectiveClearMoment)
+                run.segmentStart = max(run.segmentStart, effectiveClearMoment)
+                run.lastConfirmed = max(run.lastConfirmed, effectiveClearMoment)
+                t3ActiveRuns[turnID] = run
+            }
+            if let since = t3WorkSince {
+                t3WorkSince = max(since, effectiveClearMoment)
+            }
+            if let confirmed = t3LastConfirmation {
+                t3LastConfirmation = max(confirmed, effectiveClearMoment)
+            }
+        } else {
+            t3ActiveRuns = [:]
+            t3LastConfirmation = nil
+            t3WorkSince = nil
+        }
+        #endif
 
         engine.clearRecordedIntervals(at: effectiveClearMoment)
         defer {
@@ -704,8 +749,14 @@ final class AgentActivityModel: ObservableObject {
         guard !enabledAdapterIDs.isEmpty else { return }
         if step - lastTickSecond >= 5 || step < lastTickSecond {
             lastTickSecond = step
-            let expired = engine.expireStale(at: now())
+            let current = now()
+            let expired = engine.expireStale(at: current)
+            #if !MAS_BUILD
+            let expiredT3 = expireStaleT3Runs(at: current)
+            if expired > 0 || expiredT3 { publishState() }
+            #else
             if expired > 0 { publishState() }
+            #endif
         }
     }
 
@@ -721,11 +772,19 @@ final class AgentActivityModel: ObservableObject {
         let since = outsideSince ?? moment
         outsideSince = since
         closeOutsideRuns { moment.timeIntervalSince($0.last) > AgentPresence.window }
-        if t3Working { extendOutsideRun(AgentAdapterRegistry.t3CodeID, name: "T3 Code", to: moment) }
-        let toolAtWork = engine.latestWorkingObservation.map {
+        #if !MAS_BUILD
+        let trackedT3Turns = !t3ActiveRuns.isEmpty
+        #else
+        let trackedT3Turns = false
+        #endif
+        if t3Working && !trackedT3Turns {
+            extendOutsideRun(AgentAdapterRegistry.t3CodeID, name: "T3 Code", to: moment)
+        }
+        let toolAtWork = t3Working || (engine.latestWorkingObservation.map {
             (0...AgentPresence.window).contains(moment.timeIntervalSince($0))
-        } ?? false
-        if let ping, ping >= since, ping <= moment, !toolAtWork {
+        } ?? false)
+        if let ping, ping >= since,
+           (0...AgentPresence.window).contains(moment.timeIntervalSince(ping)), !toolAtWork {
             extendOutsideRun(Self.pingAdapterID, name: "Agent", to: ping)
         }
     }
@@ -735,6 +794,15 @@ final class AgentActivityModel: ObservableObject {
             guard signal > run.last else { return }
             let cal = calendar()
             let previousMinute = cal.dateInterval(of: .minute, for: run.last)?.start
+            if signal.timeIntervalSince(run.start) >= 5 * 60 {
+                var checkpoint = run
+                checkpoint.last = signal
+                engine.record(interval(of: checkpoint, id: id))
+                outsideRuns[id] = OutsideRun(name: name, start: signal, last: signal)
+                publishState()
+                onOutsideEvidenceChanged?()
+                return
+            }
             run.last = signal
             outsideRuns[id] = run
             if cal.dateInterval(of: .minute, for: signal)?.start != previousMinute {
@@ -770,22 +838,50 @@ final class AgentActivityModel: ObservableObject {
     /// names it so live and stored work in one project add up together.
     func liveIntervals(at moment: Date) -> [AgentActivityInterval] {
         let open = outsideRuns.filter { $0.value.last > $0.value.start }.map { interval(of: $0.value, id: $0.key) }
+        #if !MAS_BUILD
+        let openT3: [AgentActivityInterval]
+        if hasFreshT3Work(at: moment) {
+            openT3 = t3ActiveRuns.values.compactMap { run in
+                let end = min(run.lastConfirmed, moment)
+                guard end > run.segmentStart else { return nil }
+                return t3Interval(for: run, end: end, certainty: .confirmed)
+            }
+        } else {
+            openT3 = []
+        }
+        return archive.anonymized(engine.intervals(at: moment) + open + openT3)
+        #else
         return archive.anonymized(engine.intervals(at: moment) + open)
+        #endif
     }
 
     /// The timeline needs the observed portion of a run. The other surfaces'
     /// live intervals project open work and waits all the way to the clock.
     func storyAgentIntervals(in bounds: DateInterval) -> [AgentActivityInterval] {
         let outside = outsideRuns.map { interval(of: $0.value, id: $0.key) }
+        #if !MAS_BUILD
+        let activeT3 = t3ActiveRuns.values.compactMap { run -> AgentActivityInterval? in
+            guard run.lastConfirmed > run.segmentStart else { return nil }
+            return t3Interval(for: run, end: run.lastConfirmed, certainty: .confirmed)
+        }
+        #else
+        let activeT3: [AgentActivityInterval] = []
+        #endif
         var byID: [UUID: AgentActivityInterval] = [:]
-        for item in engine.closedIntervals + outside where item.start < bounds.end && item.end > bounds.start {
+        for item in engine.closedIntervals + outside + activeT3 where item.start < bounds.end && item.end > bounds.start {
             byID[item.id] = item
         }
         for item in archive.intervals(in: bounds) { byID[item.id] = item }
         return Array(byID.values)
     }
 
-    var hasOpenOutsideAgentWork: Bool { !outsideRuns.isEmpty }
+    var hasOpenOutsideAgentWork: Bool {
+        #if !MAS_BUILD
+        return !outsideRuns.isEmpty || !t3ActiveRuns.isEmpty
+        #else
+        return !outsideRuns.isEmpty
+        #endif
+    }
 
     var storyOutsideStarts: [AgentTimeline.Activity] {
         outsideRuns.map { item in
@@ -796,15 +892,20 @@ final class AgentActivityModel: ObservableObject {
 
     /// Samples on the existing presence tick, during a session or outside
     /// one. SQLite is read off the main thread and a late answer cannot
-    /// revive evidence cleared by a lock, sleep, or a disabled connection.
+    /// revive evidence cleared by sleep or a disabled connection.
     func t3WorkingSince(at moment: Date, observe: Bool) -> Date? {
         #if !MAS_BUILD
-        guard observe, enabledAdapterIDs.contains(AgentAdapterRegistry.t3CodeID),
-              let directory = installer?.t3DataDirectory else {
+        guard observe, enabledAdapterIDs.contains(AgentAdapterRegistry.t3CodeID) else {
             resetT3Presence()
             return nil
         }
-        if !hasFreshT3Work(at: moment) { setT3WorkSince(nil) }
+        if expireStaleT3Runs(at: moment) {
+            publishState()
+            onOutsideEvidenceChanged?()
+        }
+        guard let directory = installer?.t3DataDirectory else {
+            return t3WorkSince
+        }
         if t3ReadPending {
             let elapsed = t3ReadStartedAt.map { moment.timeIntervalSince($0) }
             if elapsed == nil || elapsed! >= t3ReadStaleTimeout || elapsed! < 0 {
@@ -816,7 +917,7 @@ final class AgentActivityModel: ObservableObject {
             }
         }
         let age = t3LastAttempt.map { moment.timeIntervalSince($0) } ?? .infinity
-        if (age < 0 || age >= 5), !t3ReadPending, t3InFlightCount < maxConcurrentT3Reads,
+        if (age < 0 || age >= t3PollInterval), !t3ReadPending, t3InFlightCount < maxConcurrentT3Reads,
            let lane = t3ReadLaneBusy.firstIndex(of: false) {
             let handle = T3AgentPresenceReader.ActiveReadHandle()
             t3ActiveHandle = handle
@@ -829,7 +930,7 @@ final class AgentActivityModel: ObservableObject {
             t3LastAttempt = moment
             let generation = t3TrackingGeneration
             t3ReadQueues[lane].async { [weak self] in
-                let reading = T3AgentPresenceReader.read(in: directory, handle: handle)
+                let reading = T3AgentPresenceReader.readSnapshot(in: directory, handle: handle)
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.t3ReadLaneBusy[lane] = false
@@ -839,20 +940,8 @@ final class AgentActivityModel: ObservableObject {
                     self.t3ReadStartedAt = nil
                     self.t3ActiveHandle = nil
                     guard self.t3TrackingGeneration == generation,
-                          (0...10).contains(self.now().timeIntervalSince(moment)) else { return }
-                    switch reading {
-                    case .working:
-                        let since = self.hasFreshT3Work(at: moment) ? self.t3WorkSince : moment
-                        self.t3LastConfirmation = moment
-                        self.setT3WorkSince(since)
-                    case .idle:
-                        self.t3LastConfirmation = nil
-                        self.setT3WorkSince(nil)
-                    case .unavailable:
-                        // A writer can briefly lock the projection. Only a
-                        // confirmed idle result clears fresh work immediately.
-                        break
-                    }
+                          (0...self.t3ReadStaleTimeout).contains(self.now().timeIntervalSince(moment)) else { return }
+                    self.applyT3Snapshot(reading, at: moment)
                 }
             }
         }
@@ -862,11 +951,144 @@ final class AgentActivityModel: ObservableObject {
         #endif
     }
 
+    #if !MAS_BUILD
+    func applyT3Snapshot(_ reading: T3AgentPresenceReader.SnapshotReading, at moment: Date) {
+        guard enabledAdapterIDs.contains(AgentAdapterRegistry.t3CodeID) else {
+            resetT3Presence()
+            return
+        }
+        let cal = calendar()
+        let currentMinute = cal.dateInterval(of: .minute, for: moment)?.start
+        switch reading {
+        case .active(let turns):
+            let activeIDs = Set(turns.map(\.id))
+            var evidenceChanged = false
+            for (turnID, run) in t3ActiveRuns where !activeIDs.contains(turnID) {
+                t3ActiveRuns[turnID] = nil
+                archiveT3Run(run)
+                evidenceChanged = true
+            }
+            let clearFloor = engine.historyClearedAt ?? .distantPast
+            for turn in turns {
+                let workspace = AgentWorkspace(path: turn.workspacePath)
+                if var existing = t3ActiveRuns[turn.id] {
+                    if let workspace, existing.workspace != workspace {
+                        existing.workspace = workspace
+                        evidenceChanged = true
+                    }
+                    if moment > existing.lastConfirmed {
+                        let previousMinute = cal.dateInterval(of: .minute, for: existing.lastConfirmed)?.start
+                        if moment.timeIntervalSince(existing.segmentStart) >= t3CheckpointInterval {
+                            engine.record(t3Interval(for: existing, end: moment, certainty: .confirmed))
+                            existing.id = UUID()
+                            existing.segmentStart = moment
+                            evidenceChanged = true
+                        }
+                        existing.lastConfirmed = moment
+                        if currentMinute != previousMinute { evidenceChanged = true }
+                    }
+                    t3ActiveRuns[turn.id] = existing
+                } else {
+                    let start = max(moment, clearFloor)
+                    t3ActiveRuns[turn.id] = T3ActiveRun(
+                        turnID: turn.id,
+                        workspace: workspace,
+                        startedAt: start,
+                        segmentStart: start,
+                        lastConfirmed: start)
+                    evidenceChanged = true
+                }
+            }
+            t3LastConfirmation = moment
+            let earliest = t3ActiveRuns.values.map(\.startedAt).min() ?? max(moment, clearFloor)
+            setT3WorkSince(earliest)
+            publishState()
+            if evidenceChanged { onOutsideEvidenceChanged?() }
+        case .idle:
+            let hadRuns = !t3ActiveRuns.isEmpty || t3WorkSince != nil
+            for run in t3ActiveRuns.values { archiveT3Run(run) }
+            t3ActiveRuns = [:]
+            t3LastConfirmation = nil
+            setT3WorkSince(nil)
+            if hadRuns {
+                publishState()
+                onOutsideEvidenceChanged?()
+            }
+        case .unavailable:
+            // A writer can briefly lock the projection. Only a confirmed idle
+            // result clears fresh work immediately; staleness expires after
+            // `t3FreshnessWindow`.
+            break
+        }
+    }
+
+    /// Keep confirmed work even if a later poll fails or the Mac sleeps.
+    private func archiveT3Run(_ run: T3ActiveRun) {
+        engine.record(t3Interval(for: run, end: run.lastConfirmed, certainty: .confirmed))
+    }
+
+    private func t3SessionKey(turnID: String) -> AgentSessionKey {
+        AgentSessionKey(
+            adapterID: AgentAdapterRegistry.t3CodeID,
+            provider: AgentAdapterRegistry.t3CodeID,
+            mode: .appServer,
+            sourceInstance: "t3-local",
+            sessionID: turnID)
+    }
+
+    private func t3Interval(for run: T3ActiveRun, end: Date,
+                            certainty: AgentIntervalCertainty) -> AgentActivityInterval {
+        AgentActivityInterval(
+            id: run.id,
+            sessionKey: t3SessionKey(turnID: run.turnID),
+            providerDisplayName: "T3 Code",
+            adapterID: AgentAdapterRegistry.t3CodeID,
+            kind: .working,
+            certainty: certainty,
+            start: run.segmentStart,
+            end: end,
+            workspace: run.workspace)
+    }
+
+    private func activeT3TurnCount(at moment: Date) -> Int {
+        guard hasFreshT3Work(at: moment) else { return 0 }
+        return t3ActiveRuns.count
+    }
+
+    private func t3WorkingItems(at moment: Date) -> [AgentWorkingItem] {
+        guard hasFreshT3Work(at: moment) else { return [] }
+        let clearFloor = engine.historyClearedAt ?? .distantPast
+        return t3ActiveRuns.values.map { run in
+            let key = t3SessionKey(turnID: run.turnID)
+            return AgentWorkingItem(
+                id: key.storageKey,
+                sessionKey: key,
+                adapterID: AgentAdapterRegistry.t3CodeID,
+                providerDisplayName: "T3 Code",
+                mode: .appServer,
+                workspaceName: run.workspace?.displayName,
+                workingSince: max(run.startedAt, clearFloor),
+                sessionLink: nil)
+        }
+    }
+
+    @discardableResult
+    private func expireStaleT3Runs(at moment: Date) -> Bool {
+        guard !hasFreshT3Work(at: moment) else { return false }
+        guard !t3ActiveRuns.isEmpty || t3WorkSince != nil else { return false }
+        for run in t3ActiveRuns.values { archiveT3Run(run) }
+        t3ActiveRuns = [:]
+        t3LastConfirmation = nil
+        setT3WorkSince(nil)
+        return true
+    }
+    #endif
+
     func hasFreshT3Work(at moment: Date) -> Bool {
         #if !MAS_BUILD
         guard enabledAdapterIDs.contains(AgentAdapterRegistry.t3CodeID),
               let t3LastConfirmation, t3WorkSince != nil else { return false }
-        return (0...10).contains(moment.timeIntervalSince(t3LastConfirmation))
+        return (0...t3FreshnessWindow).contains(moment.timeIntervalSince(t3LastConfirmation))
         #else
         return false
         #endif
@@ -888,11 +1110,18 @@ final class AgentActivityModel: ObservableObject {
         t3ReadPending = false
         t3ReadStartedAt = nil
         t3ReadToken &+= 1
-        guard t3LastAttempt != nil || hadPendingRead || t3LastConfirmation != nil || t3WorkSince != nil else { return }
+        let hadRuns = !t3ActiveRuns.isEmpty
+        for run in t3ActiveRuns.values { archiveT3Run(run) }
+        t3ActiveRuns = [:]
+        guard t3LastAttempt != nil || hadPendingRead || t3LastConfirmation != nil || t3WorkSince != nil || hadRuns else { return }
         t3LastAttempt = nil
         t3LastConfirmation = nil
         t3TrackingGeneration &+= 1
         setT3WorkSince(nil)
+        if hadRuns {
+            publishState()
+            onOutsideEvidenceChanged?()
+        }
         #endif
     }
 
@@ -1031,12 +1260,22 @@ final class AgentActivityModel: ObservableObject {
     }
 
     private func publishState() {
+        let current = now()
         let nextAttention = engine.attentionItems
+        #if !MAS_BUILD
+        let nextWorking = (engine.workingItems + t3WorkingItems(at: current)).sorted { lhs, rhs in
+            if lhs.workingSince != rhs.workingSince { return lhs.workingSince > rhs.workingSince }
+            return lhs.id < rhs.id
+        }
+        #else
         let nextWorking = engine.workingItems
-        let nextToday = accounting(on: now())
+        #endif
+        let nextToday = accounting(on: current)
 
-        var changed = publishedArchiveRevision != archive.revision
+        let t3Enabled = enabledAdapterIDs.contains(AgentAdapterRegistry.t3CodeID)
+        var changed = publishedArchiveRevision != archive.revision || publishedT3Enabled != t3Enabled
         publishedArchiveRevision = archive.revision
+        publishedT3Enabled = t3Enabled
         if attentionItems != nextAttention {
             attentionItems = nextAttention
             changed = true

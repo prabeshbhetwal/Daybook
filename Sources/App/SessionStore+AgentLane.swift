@@ -72,6 +72,8 @@ extension SessionStore {
 
     /// Simple pings don't say which app they come from. One that breaks a long
     /// silence usually follows a prompt, so an agent app then in front is it.
+    /// Pings arriving while idle, locked, or with a dark display still record
+    /// into Agent History immediately so a stopped ticker never drops them.
     func noteAgentPing(_ ping: Date, after earlier: Date?) {
         let front = engine.currentAppBundleID
         if earlier.map({ !isRecent($0, at: ping) }) ?? true {
@@ -81,6 +83,13 @@ extension SessionStore {
                                         overrides: engine.store.purposeOverrides) {
             lastAlongsidePing = ping
         }
+        if !machineSleeping, !engine.isHandedOff,
+           engine.state != .running || screenLocked || !readDisplayAwake(),
+           let model = agentActivity {
+            model.noteWorkOutsideSession(ping: ping, t3Working: model.hasFreshT3Work(at: ping),
+                                         recording: true, at: ping)
+            updateTicker()
+        }
     }
 
     /// A connected session's first turn follows a prompt typed in its own app.
@@ -89,7 +98,10 @@ extension SessionStore {
         agentHosts = agentHosts.filter { live.contains($0.key) }
         guard let front = engine.currentAppBundleID,
               AgentPresence.isWorkApp(front, overrides: engine.store.purposeOverrides) else { return }
-        for item in model.workingItems where agentHosts[item.sessionKey] == nil { agentHosts[item.sessionKey] = front }
+        for item in model.workingItems where item.adapterID != AgentAdapterRegistry.t3CodeID
+            && agentHosts[item.sessionKey] == nil {
+            agentHosts[item.sessionKey] = front
+        }
     }
 
     /// Hands the running session to the agent (Labs): the Agent lane carries

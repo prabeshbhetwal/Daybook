@@ -4,10 +4,29 @@ import Foundation
 import os
 import SQLite3
 
-/// Reads whether any turn in T3 Code's local run projection is working.
+/// Reads active turns in T3 Code's local run projection (never prompts or chat content).
 enum T3AgentPresenceReader {
     enum Reading: Equatable {
         case working, idle, unavailable
+    }
+
+    struct ActiveTurn: Equatable, Hashable {
+        let id: String
+        let workspacePath: String?
+    }
+
+    enum SnapshotReading: Equatable {
+        case active([ActiveTurn])
+        case idle
+        case unavailable
+
+        var presenceReading: Reading {
+            switch self {
+            case .active: return .working
+            case .idle: return .idle
+            case .unavailable: return .unavailable
+            }
+        }
     }
 
     /// Thread-safe cancellation handle that interrupts any active SQLite read
@@ -615,6 +634,10 @@ enum T3AgentPresenceReader {
     // MARK: - Public Readers
 
     static func read(in directory: URL, handle: ActiveReadHandle? = nil) -> Reading {
+        readSnapshot(in: directory, handle: handle).presenceReading
+    }
+
+    static func readSnapshot(in directory: URL, handle: ActiveReadHandle? = nil) -> SnapshotReading {
         if handle?.isCancelled == true { return .unavailable }
         guard let dirFD = try? JournalFile.openVerifiedDirectory(at: directory, createIfMissing: false) else {
             return .idle
@@ -636,7 +659,7 @@ enum T3AgentPresenceReader {
         let born = Date(timeIntervalSince1970: birth)
         guard (-5..<300).contains(started.timeIntervalSince(born)) else { return .idle }
 
-        return readTurn(
+        return readActiveTurns(
             inDirFD: dirFD,
             fileName: "statev2.sqlite",
             serverStartedAt: started,
@@ -650,6 +673,20 @@ enum T3AgentPresenceReader {
                          serverStartedAt: Date,
                          deadlineNanoseconds: UInt64 = 500_000_000,
                          handle: ActiveReadHandle? = nil) -> Reading {
+        readActiveTurns(
+            in: database,
+            serverStartedAt: serverStartedAt,
+            deadlineNanoseconds: deadlineNanoseconds,
+            handle: handle).presenceReading
+    }
+
+    /// Reads every currently running non-waiting turn (and its project workspace root,
+    /// when the projection includes threads/projects tables) without reading prompts,
+    /// thread titles, or message content.
+    static func readActiveTurns(in database: URL,
+                                serverStartedAt: Date,
+                                deadlineNanoseconds: UInt64 = 500_000_000,
+                                handle: ActiveReadHandle? = nil) -> SnapshotReading {
         if handle?.isCancelled == true { return .unavailable }
         let fileName = database.lastPathComponent
         guard isValidLeafName(fileName) else { return .unavailable }
@@ -659,7 +696,7 @@ enum T3AgentPresenceReader {
             return .unavailable
         }
         defer { close(dirFD) }
-        return readTurn(
+        return readActiveTurns(
             inDirFD: dirFD,
             fileName: fileName,
             serverStartedAt: serverStartedAt,
@@ -667,11 +704,11 @@ enum T3AgentPresenceReader {
             handle: handle)
     }
 
-    private static func readTurn(inDirFD dirFD: Int32,
-                                 fileName: String,
-                                 serverStartedAt: Date,
-                                 deadlineNanoseconds: UInt64,
-                                 handle: ActiveReadHandle?) -> Reading {
+    private static func readActiveTurns(inDirFD dirFD: Int32,
+                                        fileName: String,
+                                        serverStartedAt: Date,
+                                        deadlineNanoseconds: UInt64,
+                                        handle: ActiveReadHandle?) -> SnapshotReading {
         if handle?.isCancelled == true { return .unavailable }
         guard vfsRegistered, isValidLeafName(fileName) else { return .unavailable }
 
@@ -724,8 +761,35 @@ enum T3AgentPresenceReader {
 
         sqlite3_busy_timeout(connection, Int32(min(250, deadlineNanoseconds / 1_000_000)))
 
-        let sql = """
-            SELECT 1
+        let richSQL = """
+            SELECT turn.provider_turn_id,
+                CASE WHEN length(CAST(project.workspace_root AS BLOB)) <= \(AgentEventValidator.maxWorkspacePathBytes)
+                     THEN project.workspace_root END
+            FROM orchestration_v2_projection_runs AS run
+            JOIN orchestration_v2_projection_run_attempts AS attempt USING (run_id)
+            JOIN orchestration_v2_projection_provider_turns AS turn
+                ON turn.run_attempt_id = attempt.attempt_id
+            LEFT JOIN orchestration_v2_projection_threads AS thread
+                ON thread.thread_id = turn.thread_id
+            LEFT JOIN projection_projects AS project
+                ON project.project_id = thread.project_id
+            WHERE run.status IN ('running', 'waiting')
+                AND run.completed_at IS NULL
+                AND attempt.status IN ('running', 'waiting')
+                AND turn.status = 'running'
+                AND turn.completed_at IS NULL
+                AND julianday(turn.started_at) >= julianday(?)
+                AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
+                    WHERE request.provider_turn_id = turn.provider_turn_id
+                        AND request.status = 'pending' AND request.resolved_at IS NULL
+                )
+            ORDER BY turn.provider_turn_id
+            LIMIT 257
+            """
+
+        let minimalSQL = """
+            SELECT turn.provider_turn_id
             FROM orchestration_v2_projection_runs AS run
             JOIN orchestration_v2_projection_run_attempts AS attempt USING (run_id)
             JOIN orchestration_v2_projection_provider_turns AS turn
@@ -741,7 +805,8 @@ enum T3AgentPresenceReader {
                     WHERE request.provider_turn_id = turn.provider_turn_id
                         AND request.status = 'pending' AND request.resolved_at IS NULL
                 )
-            LIMIT 1
+            ORDER BY turn.provider_turn_id
+            LIMIT 257
             """
 
         // The session registry retains this context until after the handler
@@ -756,22 +821,57 @@ enum T3AgentPresenceReader {
         guard !sessionContext.interrupted else { return .unavailable }
         return AgentTimestampParser.format(serverStartedAt).withCString { threshold in
             var statement: OpaquePointer?
-            guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else { return .unavailable }
+            var hasProjectJoin = true
+            let richResult = sqlite3_prepare_v2(connection, richSQL, -1, &statement, nil)
+            if richResult != SQLITE_OK {
+                sqlite3_finalize(statement)
+                statement = nil
+                guard richResult == SQLITE_ERROR else { return .unavailable }
+                hasProjectJoin = false
+                guard sqlite3_prepare_v2(connection, minimalSQL, -1, &statement, nil) == SQLITE_OK else {
+                    return .unavailable
+                }
+            }
             defer { sqlite3_finalize(statement) }
             guard sqlite3_bind_text(statement, 1, threshold, -1, nil) == SQLITE_OK else { return .unavailable }
-            let result = sqlite3_step(statement)
-            guard !sessionContext.interrupted,
-                  sessionContext.matches(fileName, identity: sessionContext.mainIdentity) else {
+
+            var turns: [ActiveTurn] = []
+            #if DAYBOOK_VERIFICATION
+            var notifiedRow = false
+            #endif
+            while true {
+                let result = sqlite3_step(statement)
+                guard !sessionContext.interrupted,
+                      sessionContext.matches(fileName, identity: sessionContext.mainIdentity) else {
+                    return .unavailable
+                }
+                if result == SQLITE_ROW {
+                    #if DAYBOOK_VERIFICATION
+                    if !notifiedRow {
+                        notifiedRow = true
+                        handle?.didReadRowForTesting?()
+                    }
+                    #endif
+                    // T3's nested IDs can exceed the hook protocol's identifier limit.
+                    guard let idBytes = sqlite3_column_text(statement, 0) else { return .unavailable }
+                    let idLength = Int(sqlite3_column_bytes(statement, 0))
+                    guard (1...4096).contains(idLength),
+                          let id = String(bytes: UnsafeBufferPointer(start: idBytes, count: idLength), encoding: .utf8),
+                          !id.utf8.contains(0) else {
+                        return .unavailable
+                    }
+                    let rawWorkspace = hasProjectJoin
+                        ? sqlite3_column_text(statement, 1).map { String(cString: $0) }
+                        : nil
+                    // A partial reading cannot establish that an omitted turn stopped.
+                    guard turns.count < 256 else { return .unavailable }
+                    turns.append(ActiveTurn(id: id, workspacePath: rawWorkspace))
+                    continue
+                }
+                if result == SQLITE_DONE {
+                    return turns.isEmpty ? .idle : .active(turns)
+                }
                 return .unavailable
-            }
-            switch result {
-            case SQLITE_ROW:
-                #if DAYBOOK_VERIFICATION
-                handle?.didReadRowForTesting?()
-                #endif
-                return .working
-            case SQLITE_DONE: return .idle
-            default: return .unavailable
             }
         }
     }

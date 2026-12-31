@@ -20,9 +20,9 @@ extension SessionStore {
     /// active work on an awake, unlocked screen.
     var isAgentActivelyWorking: Bool {
         guard engine.store.agentQuietPolicy != .ignore,
-              !screenLocked, readDisplayAwake(), !presenceGate.isAwaitingConfirmation else { return false }
+              !screenLocked, !machineSleeping, readDisplayAwake(), !presenceGate.isAwaitingConfirmation else { return false }
         let moment = now()
-        if agentKeepsSession, agentActivity?.hasFreshT3Work(at: moment) == true { return true }
+        if agentActivity?.hasFreshT3Work(at: moment) == true { return true }
         // A cached working label can survive a disconnected agent.
         return [lastAgentPing, agentActivity?.engine.latestWorkingObservation].contains { ping in
             guard let ping else { return false }
@@ -48,7 +48,11 @@ extension SessionStore {
     /// it they had gone.
     func beginSystemAway(trigger: AwayTrigger, lastSeen: Date? = nil) {
         clockWatch.forget()
-        agentActivity?.resetT3Presence()
+        if trigger == .systemSleep {
+            machineSleeping = true
+            handleAgentActivitySleepWake()
+            lastAgentPing = nil
+        }
         let moment = lastSeen ?? now()
         if trigger == .screenLock { endBeatRecording(at: moment) }
         let currentInputCount = idle.inputCount()
@@ -67,16 +71,19 @@ extension SessionStore {
         presenceGate.noteSystemAwayBegan(inputCount: currentInputCount, at: moment)
         engine.transition(on: .awayBegan(trigger: trigger, startedAt: startedAt))
         notePomodoroSystemAwayBegan(trigger: trigger, at: startedAt ?? moment)
+        if trigger == .systemSleep { updateTicker() }
     }
 
     /// Wakes are machine events. Keep sampling on the existing ticker, but do
     /// not let the HID reset count as a return.
     func noteMachineWake() {
         clockWatch.forget()
+        if !machineSleeping { handleAgentActivitySleepWake() }
+        machineSleeping = false
         powerCoverageLapsed = true
         presenceGate.noteMachineWake(inputCount: idle.inputCount())
         deferredAutomationPending = true
-        handleAgentActivitySleepWake()
+        updateTicker()
     }
 
     /// Display-only wakes reset HID idle just like machine wakes, so presence
@@ -85,9 +92,9 @@ extension SessionStore {
     /// suspended).
     func noteDisplayWake() {
         clockWatch.forget()
-        agentActivity?.resetT3Presence()
         presenceGate.noteMachineWake(inputCount: idle.inputCount())
         deferredAutomationPending = true
+        updateTicker()
     }
 
     /// Whether `bundleID` names an external user application eligible to be
@@ -264,6 +271,7 @@ extension SessionStore {
     /// read from powerd at most every five seconds and only once a minute of
     /// quiet has built up — nothing depends on it before then.
     private func observeIdle() {
+        guard !machineSleeping else { return }
         // Counters first: input landing between the two reads then shows as a
         // low idle time now and a counted input on the next sample, never as
         // counted input beside a stale idle time.
@@ -279,14 +287,20 @@ extension SessionStore {
         let quiet = applyPresenceObservation(observation)
         let screenInUse = displayAwake && !screenLocked && !presenceGate.isAwaitingConfirmation
         let policy = engine.store.agentQuietPolicy
-        let canObserveAgents = !engine.isHandedOff && screenInUse && policy != .ignore
+        let canHoldSession = !engine.isHandedOff && screenInUse && policy != .ignore
             && quiet < engine.store.longAwayCap
-        let t3Observed = agentActivity?.t3WorkingSince(at: now, observe: canObserveAgents)
-        // With no session running, the work goes to Agent History and changes
-        // nothing here: only a session's own agent may keep it going.
-        agentActivity?.noteWorkOutsideSession(ping: lastAgentPing, t3Working: t3Observed != nil,
-                                              recording: canObserveAgents && engine.state != .running, at: now)
-        let t3Since = agentKeepsSession ? t3Observed : nil
+        // Background agents keep running whenever the Mac is awake, even behind
+        // a screen lock or dark display. Keep observing and recording them for
+        // Agent Activity, while holding a focus session still requires an
+        // awake, unlocked screen.
+        let t3Observed = agentActivity?.t3WorkingSince(at: now, observe: true)
+        // Pings are handled when they arrive. The tick only closes runs so a
+        // ping covered by a connected tool cannot reappear after that tool stops.
+        let recordOutsidePing = !engine.isHandedOff
+            && (engine.state != .running || screenLocked || !displayAwake)
+        agentActivity?.noteWorkOutsideSession(ping: nil, t3Working: t3Observed != nil,
+                                              recording: recordOutsidePing, at: now)
+        let t3Since = (canHoldSession && agentKeepsSession) ? t3Observed : nil
         observeStandalonePomodoroIdle(quiet: quiet, now: now)
         let lastInput: Date
         switch observation {
@@ -471,8 +485,8 @@ extension SessionStore {
     /// with its clock moved on, so what runs here is what runs in the app.
     func runTick() {
         tick += 1
-        tickAgentActivity()
         checkClocks()
+        tickAgentActivity()
         if screenLocked, idle.idleSeconds() < 5 { onInputWhileLocked?() }
         observeIdle()
         recordBeatTick(at: now())
@@ -526,6 +540,7 @@ extension SessionStore {
         guard let readClocks, let jump = clockWatch.read(readClocks()) else { return }
         withRefreshTransaction {
             if jump.moved != 0 {
+                agentActivity?.resetT3Presence()
                 let last = jump.lastSeen.addingTimeInterval(-jump.moved)
                 let began = engine.state == .idle ? last : engine.sessionStartDate
                 engine.clockMoved(by: jump.moved)
