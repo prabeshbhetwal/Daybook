@@ -22,7 +22,12 @@ enum HistoryPeriodFactsChecks: CheckSuite {
     @MainActor
     private static func load(_ key: InsightReadingKey, in store: SessionStore, cancel: Bool = false,
                              beforeFirstBatch: (@MainActor () -> Void)? = nil,
+                             afterRecords: (@MainActor () -> Void)? = nil,
                              problems: inout [String]) -> InsightRangeFacts? {
+        // Store setup, edits and goal changes can all queue work between reads.
+        guard mainQueueReady(&problems) else { return nil }
+        Self.afterRecords = afterRecords
+        defer { Self.afterRecords = nil }
         var done = false
         var result: InsightRangeFacts?
         let task = Task { @MainActor in
@@ -40,7 +45,6 @@ enum HistoryPeriodFactsChecks: CheckSuite {
 
     private static func reportParity() -> [String] {
         fixture { f, problems in
-            guard mainQueueReady(&problems) else { return }
             var report = Calendar(identifier: .gregorian)
             var local = report
             guard let newYork = TimeZone(identifier: "America/New_York"),
@@ -90,7 +94,6 @@ enum HistoryPeriodFactsChecks: CheckSuite {
 
     private static func rejectsOldRequests() -> [String] {
         fixture { f, problems in
-            guard mainQueueReady(&problems) else { return }
             guard let first = f.engine.archive.records.first else { problems.append("no session to edit"); return }
             let store = f.store
             func key() -> InsightReadingKey {
@@ -104,12 +107,10 @@ enum HistoryPeriodFactsChecks: CheckSuite {
                    "a cancelled selection populated the cache", &problems)
 
             var edited = false
-            afterRecords = {
+            let superseded = load(original, in: store, afterRecords: {
                 afterRecords = nil
                 edited = store.setWorkType(.breakTime, threadID: first.threadID)
-            }
-            defer { afterRecords = nil }
-            let superseded = load(original, in: store, problems: &problems)
+            }, problems: &problems)
             expect(edited && superseded == nil && store.cachedHistoryPeriodFacts(for: original) == nil,
                    "a load accepted evidence from before an edit", &problems)
             expect(!key().canDisplayWhileRefreshing(original), "the edit kept the previous reading eligible", &problems)
@@ -155,8 +156,6 @@ enum HistoryPeriodFactsChecks: CheckSuite {
             func previousKey() -> InsightReadingKey {
                 store.insightCacheKey(scope: .month, anchor: previous, limit: 1, calendar: store.periodCalendar)
             }
-            // Creating the second store and applying goals can enqueue observer work.
-            guard mainQueueReady(&problems) else { return }
             let closed = previousKey()
             let original = key()
             var appended = false
@@ -186,7 +185,6 @@ enum HistoryPeriodFactsChecks: CheckSuite {
 
     private static func liveMinute() -> [String] {
         fixture { f, problems in
-            guard mainQueueReady(&problems) else { return }
             guard let usage = f.store.usage, let tracker = f.store.tracker,
                   let lastMonth = f.calendar.date(byAdding: .month, value: -1, to: f.clock.value)
             else { problems.append("missing app tracker or prior month"); return }

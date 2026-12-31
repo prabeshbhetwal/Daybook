@@ -885,7 +885,17 @@ ENT
     xattr -cr "${SELFTEST_APP_DIR}"
     codesign --force "${SELFTEST_SIGN_FLAGS[@]+"${SELFTEST_SIGN_FLAGS[@]}"}" \
       --entitlements "${LOCAL_SB_ENT}" --sign "${SIGN_IDENTITY}" "${SELFTEST_APP_DIR}" >/dev/null 2>&1
-    "${SELFTEST_APP_DIR}/Contents/MacOS/${APP_NAME}" --selftest
+    if [ "${QUICK}" -eq 1 ] && [ -z "${FC_SELFTEST_PART+x}" ]; then
+      # Isolate accumulated AppKit work, but run serially in the shared sandbox.
+      PARTS=4
+      PART_FAILED=0
+      for ((part = 1; part <= PARTS; part++)); do
+        FC_SELFTEST_PART="${part}/${PARTS}" "${SELFTEST_APP_DIR}/Contents/MacOS/${APP_NAME}" --selftest || PART_FAILED=1
+      done
+      [ "${PART_FAILED}" -eq 0 ] || exit 1
+    else
+      "${SELFTEST_APP_DIR}/Contents/MacOS/${APP_NAME}" --selftest
+    fi
   elif [ "${QUICK}" -eq 1 ]; then
     # Independent parts of the suite side by side. Each run has its own
     # preferences suite and scratch folders, so they do not meet.

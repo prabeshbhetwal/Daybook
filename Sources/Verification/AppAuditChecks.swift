@@ -121,6 +121,7 @@ enum AppAuditChecks: CheckSuite {
                 if n == 1 { await NameSuggesterChecks.pause(0.5) }
                 return .earlier(1)
             }
+            guard mainQueueReady(&problems) else { return }
             s.timeout = .milliseconds(150)
             NameSuggesterChecks.run(s)
             expect(calls.facts.count == 2 && s.current?.session.threadID == b,
