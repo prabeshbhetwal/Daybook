@@ -107,14 +107,13 @@ struct HistoryTree: View {
             Divider()
             ScrollViewReader { proxy in
                 pane { content(searched: searched, lens: lens, insets: insets) }
-                    // Key focus lives on a point-sized proxy off the left edge:
-                    // ↑, ↓, ←, →, Return and Escape reach both the tree and
-                    // active search results without drawing a frame around the pane.
+                    // A zero-size focus target can leave arrow keys in the search field.
                     .overlay(alignment: .topLeading) {
                         Color.clear
-                            .frame(width: 0, height: 0)
-                            .offset(x: -4_000) // zoom: fixed, far enough off the left edge at any zoom
+                            .frame(width: 1, height: 1)
                             .focusable()
+                            .focusEffectDisabled()
+                            .allowsHitTesting(false)
                             .focused($treeFocused)
                             .accessibilityHidden(true)
                     }

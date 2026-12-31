@@ -136,6 +136,9 @@ struct HistoryGridMonthInput: NSViewRepresentable {
 
         func update(from input: HistoryGridMonthInput, enabled: Bool) {
             let old = self.input
+            #if DAYBOOK_VERIFICATION
+            if old?.block != input.block { input.link.changedMonths?.append(input.block.id) }
+            #endif
             if let old, old.link !== input.link || old.block.month != input.block.month { clearPointer() }
             // During a rapid open and return the incoming view can precede the outgoing detach.
             if old?.month !== input.month {

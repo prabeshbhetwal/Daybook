@@ -52,7 +52,7 @@ struct HistoryJournalRail: View {
 
     var body: some View {
         #if DAYBOOK_VERIFICATION
-        let _ = HistoryPerformance.count("rail.body")
+        let _ = HistoryPerformance.count("rail.body", store: store)
         #endif
         let scope = self.scope
         if store.historyFilter.isActive, !scope.isSession {
@@ -71,6 +71,7 @@ struct HistoryJournalRail: View {
         case .day(let day):
             // The dashboard's own rail, for this day. It sets its own insets.
             StoryRail(store: store, navigation: navigation, settings: settings, day: day)
+                .equatable()
                 .storyRenderEvidence(.historyDayRail)
         case .period(let place):
             padded(HistoryPeriodRail(store: store, navigation: navigation, place: place)

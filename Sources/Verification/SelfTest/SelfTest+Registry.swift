@@ -364,6 +364,7 @@ extension SelfTest {
             + HistoryPeriodFactsChecks.tests
             + HistoryRowsPerformanceChecks.tests
             + HistoryChartInteractionChecks.tests
+            + HistoryRowsPerformanceChecks.keyboardTests
     }
 
     /// SelfTest's own checks 1 to 107.

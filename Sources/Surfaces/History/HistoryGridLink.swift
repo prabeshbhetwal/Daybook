@@ -7,6 +7,7 @@ final class HistoryGridLink {
     /// their final layout while this grid is handling an event.
     var outlinedDays: Set<Date>?
     var initialFocus: DateInterval?
+    var changedMonths: [Date]?
     #endif
     @Published var span: DateInterval?   // cells inside stay at full strength
     @Published var day: Date?            // the cell the readout describes

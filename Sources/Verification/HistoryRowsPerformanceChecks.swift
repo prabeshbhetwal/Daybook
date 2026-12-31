@@ -10,6 +10,11 @@ enum HistoryRowsPerformanceChecks: CheckSuite {
         ("Mounted HistoryTree seeds saved highlight and updates only the two closed roots on focus change", mountedTreeFocusAndSeed),
     ]
 
+    static let keyboardTests: [(String, () -> [String])] = [
+        ("Arrow keys preserve the open History day without refreshing its Story or rail", mountedOpenDayKeyboard),
+        ("Go to Date accepts arrow keys and Return without a mouse click", datePickerKeyboard)
+    ]
+
     private static func scrollTicketGuards() -> [String] {
         AskLookupChecks.withFixture { fixture, problems in
             MainActor.assumeIsolated {
@@ -273,6 +278,115 @@ enum HistoryRowsPerformanceChecks: CheckSuite {
         }
     }
 
+    private static func mountedOpenDayKeyboard() -> [String] {
+        AskLookupChecks.withFixture { fixture, problems in
+            MainActor.assumeIsolated {
+                let store = fixture.store
+                let day = fixture.calendar.startOfDay(for: fixture.clock.value)
+                fixture.clock.value = day.addingTimeInterval(43_200)
+                let record = SessionRecord(name: "Open day", workType: .deepWork,
+                                           start: day.addingTimeInterval(3_600), end: day.addingTimeInterval(4_200),
+                                           workSeconds: 600)
+                guard fixture.engine.archive.append(record) == nil else {
+                    problems.append("could not add the open-day fixture session")
+                    return
+                }
+                store.refreshReview()
+                let navigation = MainWindowModel(store: store)
+                navigation.open(tab: .review)
+                navigation.openHistory(day: day)
+                let open = navigation.historyOpen
+                guard let place = open.last, place.level == .day,
+                      let parent = open.dropLast().last,
+                      store.historyRows(under: parent).first?.place == place else {
+                    problems.append("fixture needs the open day immediately after its parent")
+                    return
+                }
+                let settings = SettingsModel(store: fixture.engine.store, isTrackingEnabled: true,
+                                             onChange: {}, onTrackingChanged: { _ in },
+                                             dataDirectory: fixture.directories[0], backupRoot: fixture.directories[0])
+                withPerformanceCounts(for: store) {
+                    let view = HistoryWorkspace(store: store, navigation: navigation, settings: settings)
+                    withOffscreenHost(view, size: CGSize(width: 1_200, height: 1_600), takesKeyFocus: true) { host in
+                        guard let window = host.window else {
+                            problems.append("the History workspace has no keyboard host")
+                            return
+                        }
+                        navigation.revealHistory(target: place.id, focus: .row(place))
+                        HistoryPerformance.settle(host)
+                        let before = store.historyStripEntries(on: day)
+                        guard !before.isEmpty, HistoryPerformance.openDayEntries == before,
+                              HistoryPerformance.counts["story.rail.body", default: 0] > 0 else {
+                            problems.append("the mounted Story and rail did not read the open day's evidence")
+                            return
+                        }
+
+                        for _ in 0..<2 {
+                            for (key, character, expected) in [(126, "\u{F700}", parent), (125, "\u{F701}", place)] {
+                                HistoryPerformance.counts.removeAll()
+                                guard sendKey(UInt16(key), character, to: window) else {
+                                    problems.append("could not construct an arrow-key event")
+                                    return
+                                }
+                                HistoryPerformance.settle(host)
+                                expect(navigation.historyOpen == open && navigation.historyFocus == .row(expected)
+                                       && navigation.historySession == nil,
+                                       "key \(key) changed the open day or missed its expected focus", &problems)
+                                let projections = HistoryPerformance.counts["story.projection", default: 0]
+                                let railBodies = HistoryPerformance.counts["story.rail.body", default: 0]
+                                expect(projections == 0 && railBodies == 0,
+                                       "key \(key) triggered \(projections) Story projections and \(railBodies) day rail renders",
+                                       &problems)
+                            }
+                        }
+
+                        HistoryPerformance.counts.removeAll()
+                        guard store.setWorkType(.learning, threadID: record.threadID) else {
+                            problems.append("could not edit the open-day fixture session")
+                            return
+                        }
+                        HistoryPerformance.settle(host)
+                        let updated = store.historyStripEntries(on: day)
+                        expect(updated != before && HistoryPerformance.openDayEntries == updated
+                               && HistoryPerformance.counts["story.rail.body", default: 0] > 0
+                               && navigation.historyOpen == open && navigation.historyFocus == .row(place),
+                               "the open Story or rail missed the session edit, or navigation changed", &problems)
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private static func sendKey(_ code: UInt16, _ character: String, to window: NSWindow) -> Bool {
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
+                                           modifierFlags: code == 36 ? [] : [.function, .numericPad],
+                                           timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: window.windowNumber, context: nil, characters: character,
+                                           charactersIgnoringModifiers: character, isARepeat: false, keyCode: code)
+        else { return false }
+        window.sendEvent(event)
+        return true
+    }
+
+    private static func datePickerKeyboard() -> [String] {
+        MainActor.assumeIsolated {
+            let calendar = Calendar.current.forPeriods
+            let day = calendar.startOfDay(for: SelfTest.base)
+            var picks: [Date] = []
+            let picker = DayPickerCalendar(selected: day, earliest: nil, goal: 3_600, calendar: calendar,
+                                           facts: { _ in [:] }, onPick: { picks.append($0) })
+            withOffscreenHost(picker, size: CGSize(width: 720, height: 840), takesKeyFocus: true) { host in
+                guard let window = host.window, sendKey(123, "\u{F702}", to: window) else { return }
+                HistoryPerformance.settle(host)
+                _ = sendKey(36, "\r", to: window)
+                HistoryPerformance.settle(host)
+            }
+            return picks == [calendar.date(byAdding: .day, value: -1, to: day)!] ? []
+                : ["Arrow Left and Return did not pick the previous day"]
+        }
+    }
+
     @MainActor
     private static func withPerformanceCounts(for store: SessionStore, _ body: () -> Void) {
         let priorStore = HistoryPerformance.measuredStore
@@ -280,22 +394,26 @@ enum HistoryRowsPerformanceChecks: CheckSuite {
         let priorEnabled = HistoryPerformance.enabled
         let priorLink = HistoryPerformance.hoverLink
         let priorCounts = HistoryPerformance.counts
+        let priorEntries = HistoryPerformance.openDayEntries
         HistoryPerformance.enabled = true
         HistoryPerformance.hoverLink = nil
         HistoryPerformance.counts.removeAll()
+        HistoryPerformance.openDayEntries = nil
         defer {
             HistoryPerformance.measuredStore = priorStore
             HistoryPerformance.enabled = priorEnabled
             HistoryPerformance.hoverLink = priorLink
             HistoryPerformance.counts = priorCounts
+            HistoryPerformance.openDayEntries = priorEntries
         }
         body()
     }
 
     @MainActor
-    private static func withOffscreenHost<V: View>(_ view: V, size: CGSize, _ body: (NSView) -> Void) {
+    private static func withOffscreenHost<V: View>(_ view: V, size: CGSize, takesKeyFocus: Bool = false,
+                                                  _ body: (NSView) -> Void) {
         let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: size.width, height: size.height),
-                              styleMask: .borderless, backing: .buffered, defer: false)
+                              styleMask: takesKeyFocus ? .titled : .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer {
             window.orderOut(nil)
@@ -306,7 +424,8 @@ enum HistoryRowsPerformanceChecks: CheckSuite {
             $0.animation = nil
         })
         window.contentView = host
-        window.orderFront(nil)
+        if takesKeyFocus { window.makeKeyAndOrderFront(nil) }
+        else { window.orderFront(nil) }
         HistoryPerformance.settle(host)
         body(host)
     }

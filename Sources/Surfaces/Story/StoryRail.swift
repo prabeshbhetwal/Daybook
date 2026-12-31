@@ -69,9 +69,9 @@ final class StoryRailArrangement: ObservableObject {
 /// The tiles beside the story. Each one follows the scope above it, carries its
 /// own colour, and shows nothing when it has nothing to say — a tile is never a
 /// zero-valued placeholder.
-struct StoryRail: View {
+struct StoryRail: View, Equatable {
     @ObservedObject var store: SessionStore
-    @ObservedObject var navigation: MainWindowModel
+    let navigation: MainWindowModel
     @ObservedObject var settings: SettingsModel
     /// A day History has open; nil is the dashboard's own day. Every figure
     /// is that day's, and the streak — which is about now — is left out.
@@ -85,7 +85,15 @@ struct StoryRail: View {
     @Environment(\.focusInterfaceDensity) private var density
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.store === rhs.store && lhs.navigation === rhs.navigation
+            && lhs.settings === rhs.settings && lhs.day == rhs.day
+    }
+
     var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("story.rail.body", store: store)
+        #endif
         // The interval projection is the rail's most expensive read; one pass
         // serves the visibility test, On this Mac and the goal card.
         let evidence = breakdown

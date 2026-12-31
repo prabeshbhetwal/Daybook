@@ -12,6 +12,7 @@ enum HistoryPerformance {
     static weak var hoverLink: HistoryGridLink?
     // Other offscreen windows may finish a layout during a hosted check.
     static weak var measuredStore: SessionStore?
+    static var openDayEntries: [DayEntry]?
     private static var readyPeriod: InsightReadingKey?
 
     static func periodRendered(_ key: InsightReadingKey?) {
@@ -30,6 +31,11 @@ enum HistoryPerformance {
         if let measuredStore, navigation.store !== measuredStore { return }
         if hoverLink !== link { link.initialFocus = link.focusedSpan }
         hoverLink = link
+    }
+
+    static func captureOpenDay(_ entries: [DayEntry], store: SessionStore) {
+        guard enabled, measuredStore === store else { return }
+        openDayEntries = entries
     }
 
     static func count(_ name: String, store: SessionStore? = nil) {
