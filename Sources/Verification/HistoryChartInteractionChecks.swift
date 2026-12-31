@@ -399,20 +399,17 @@ enum HistoryChartInteractionChecks: CheckSuite {
                 // Window registration and the first SwiftUI accessibility tree can arrive on later turns.
                 var elements = chartElements(in: window)
                 let deadline = Date().addingTimeInterval(2)
-                while Date() < deadline && !elements.contains(where: { attribute($0, kAXRoleAttribute) as? String == kAXButtonRole }) {
+                while Date() < deadline && elements.filter(\.isButton).count < 2 {
                     RunLoop.main.run(until: Date().addingTimeInterval(0.01))
                     elements = chartElements(in: window)
                 }
-                let chart = elements.first { attribute($0, kAXDescriptionAttribute) as? String == "Each day" }
-                let spoken = chart.flatMap { attribute($0, kAXValueDescriptionAttribute) as? String } ?? ""
+                let spoken = elements.first { $0.label == "Each day" }?.value ?? ""
                 expect(spoken.contains(expectedChartDate), "unexpected accessible summary \(spoken)", &problems)
-                let buttons = elements.filter { attribute($0, kAXRoleAttribute) as? String == kAXButtonRole }
+                let buttons = elements.filter(\.isButton)
                 expect(buttons.count == 2, "expected two accessible days, found \(buttons.count)", &problems)
                 for day in [dstDay, todayDay] {
                     let label = DateFormats.longDate(day, in: chartZone)
-                    guard let button = buttons.first(where: {
-                        (attribute($0, kAXDescriptionAttribute) as? String)?.contains(label) == true
-                    }), AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else {
+                    guard let button = buttons.first(where: { $0.label?.contains(label) == true }), button.press() else {
                         problems.append("could not press the accessible bar for \(label)")
                         continue
                     }
@@ -431,17 +428,40 @@ enum HistoryChartInteractionChecks: CheckSuite {
         return result
     }
 
+    private struct ChartElement {
+        let label: String?
+        let value: String?
+        let isButton: Bool
+        let press: () -> Bool
+    }
+
     @MainActor
-    private static func chartElements(in window: NSWindow) -> [AXUIElement] {
+    private static func chartElements(in window: NSWindow) -> [ChartElement] {
         let app = AXUIElementCreateApplication(getpid())
-        guard let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement],
-              let root = windows.first(where: { attribute($0, kAXTitleAttribute) as? String == window.title })
-        else { return [] }
-        func descendants(_ node: AXUIElement) -> [AXUIElement] {
-            let children = attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
-            return [node] + children.flatMap(descendants)
+        guard let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { return [] }
+        if let root = windows.first(where: { attribute($0, kAXTitleAttribute) as? String == window.title }) {
+            func descendants(_ node: AXUIElement) -> [ChartElement] {
+                guard !CFEqual(node, app) else { return [] }
+                let element = ChartElement(label: attribute(node, kAXDescriptionAttribute) as? String,
+                                           value: attribute(node, kAXValueDescriptionAttribute) as? String,
+                                           isButton: attribute(node, kAXRoleAttribute) as? String == kAXButtonRole,
+                                           press: { AXUIElementPerformAction(node, kAXPressAction as CFString) == .success })
+                let children = attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
+                return [element] + children.flatMap(descendants)
+            }
+            return descendants(root)
         }
-        return descendants(root)
+        // With the display asleep AX can return the application itself for every window.
+        guard !windows.isEmpty, windows.allSatisfy({ CFEqual($0, app) }),
+              NSApp.accessibilityWindows()?.contains(where: { ($0 as AnyObject) === window }) == true else { return [] }
+        func localDescendants(_ node: AnyObject) -> [ChartElement] {
+            let element = ChartElement(label: node.accessibilityLabel?(),
+                                       value: node.accessibilityValueDescription?(),
+                                       isButton: node.accessibilityRole?() == .button,
+                                       press: { node.accessibilityPerformPress?() == true })
+            return [element] + (node.accessibilityChildren?() ?? []).flatMap { localDescendants($0 as AnyObject) }
+        }
+        return localDescendants(window)
     }
     #endif
 }
