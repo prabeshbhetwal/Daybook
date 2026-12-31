@@ -1553,6 +1553,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             self.screenLocked = false
             self.machineSleeping = false
             self.store.screenLocked = false
+            self.store.machineSleeping = false
             let wasAwaiting = self.store.hasUnresolvedAwayDecision
             self.engine.transition(on: .awayEnded)
             _ = self.store.applyLongAwayResult()
@@ -1588,7 +1589,6 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                let unlocked = self.lastUnlockAt, Date().timeIntervalSince(unlocked) < 5 {
                 return
             }
-            self.machineSleeping = false
             self.store.noteDisplayWake()
             self.prepareTrackingResume()
             self.calendarAccess.invalidateAndRefreshIfEnabled()

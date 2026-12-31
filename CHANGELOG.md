@@ -3,6 +3,12 @@
 All notable user-facing changes to Daybook are documented here.
 This file drives both GitHub Release notes and in-app update descriptions.
 
+## [1.20.2] - 2027-01-01
+
+- Daybook keeps tracking connected T3 Code runs while your Mac is awake with the screen locked or off. Today and Agent History show that work without adding it to your focus or goals.
+- Agent History shows simultaneous T3 Code projects and counts their overlapping time once in the overall total.
+- Session split receipts appear at the cut. When a session is split again, undo the later split first to restore each piece safely.
+
 ## [1.20.1] - 2026-12-31
 
 ### Today and coding agents

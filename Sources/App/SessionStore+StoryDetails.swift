@@ -321,8 +321,9 @@ extension SessionStore {
             }
         }
         var presentedThreads = Set<UUID>()
-        for correction in corrections.reversed() where presentedThreads.insert(correction.threadID).inserted {
+        for correction in corrections.reversed() {
             if correction.restructure == .removal {
+                guard presentedThreads.insert(correction.threadID).inserted else { continue }
                 // Nothing of the session is left to attach the notice to; the
                 // journal remembers its span.
                 if let range = correction.removedRange.flatMap(clipped) {
@@ -330,6 +331,13 @@ extension SessionStore {
                 }
                 continue
             }
+            // A restructure whose written records were since rewritten or split
+            // again cannot be undone until the later change is undone first.
+            if correction.restructure == .split, let added = correction.addedRecords,
+               !added.allSatisfy({ engine.archive.records.contains($0) }) {
+                continue
+            }
+            guard presentedThreads.insert(correction.threadID).inserted else { continue }
             let threadID = correction.threadID
             let targetIDs = correction.targetRecordIDs
             let restIDs = restRecordIDsByThread[threadID]
@@ -374,11 +382,19 @@ extension SessionStore {
                     title = Self.recategorisedTitle(name, to: type)
                 case .removed: title = correction.restructureTitle
                 }
-                // A session's notice stands when the correction was made. A
-                // break's replaces the break's row, so keeps its span, as does
-                // one from an older journal or another day.
+                // A session's notice stands when the correction was made,
+                // except a split stands at its cut moment so an automatic split
+                // fired at the long-away cap does not float inside a later
+                // Mac-locked gap. A break's replaces the break's row, so keeps
+                // its span, as does one from an older journal or another day.
                 var range = DateInterval(start: entry.start, end: max(entry.start, end))
-                if case .session = entry, let at = correction.madeAt, day.holds(at) { range = DateInterval(start: at, duration: 0) }
+                if case .session = entry, let at = correction.noticeDate {
+                    if day.holds(at) {
+                        range = DateInterval(start: at, duration: 0)
+                    } else if correction.restructure == .split {
+                        continue
+                    }
+                }
                 notices.append(.correction(correction.id, title, range))
                 if case .rest = entry { moments.removeAll { $0.id == match.id } }
             }

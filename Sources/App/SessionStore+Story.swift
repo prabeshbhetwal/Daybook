@@ -37,7 +37,8 @@ extension SessionStore {
         let running = engine.runningSpan.flatMap { span in
             span.end >= bounds.start && span.start < bounds.end ? runningThread() : nil
         }
-        let liveOutside = bounds.holds(moment) && model?.hasOpenOutsideAgentWork == true
+        let liveOutside = bounds.holds(moment)
+            && (model?.hasOpenOutsideAgentWork == true || !working.isEmpty)
         let key = StoryAgentTimelineCache.Key(
             bounds: bounds, sessions: evidenceRevision.sessions,
             decisions: engine.decisionHistoryRevision,

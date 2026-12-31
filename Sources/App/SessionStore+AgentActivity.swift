@@ -19,14 +19,23 @@ extension SessionStore {
             }
             self.syncAgentActivityReadModels()
         }
-        model.onOutsideEvidenceChanged = { [weak self] in self?.objectWillChange.send() }
+        model.onOutsideEvidenceChanged = { [weak self] in
+            self?.objectWillChange.send()
+            self?.updateTicker()
+        }
         syncAgentActivityReadModels()
+        updateTicker()
     }
 
     func syncAgentActivityReadModels() {
         let hadLiveAgents = hasAgentActivitySurfaceContent
         defer {
-            if hadLiveAgents != hasAgentActivitySurfaceContent { updateTicker() }
+            let needsTickerNow = hasAgentActivitySurfaceContent || hasBackgroundAgentTickerNeed
+            if hadLiveAgents != hasAgentActivitySurfaceContent
+                || (schedulesTicker && needsTickerNow && !hasScheduledTicker)
+                || (schedulesTicker && !needsTickerNow && hasScheduledTicker) {
+                updateTicker()
+            }
         }
         guard let model = agentActivity else {
             if !agentAttentionItems.isEmpty { agentAttentionItems = [] }
@@ -52,6 +61,14 @@ extension SessionStore {
     var agentWorkingCount: Int { agentWorkingItems.count }
     var hasAgentActivitySurfaceContent: Bool {
         !agentAttentionItems.isEmpty || !agentWorkingItems.isEmpty
+    }
+
+    /// True while T3 Code is connected or an outside-session agent run is open
+    /// on an awake Mac, keeping the 1 Hz ticker alive even behind a screen lock.
+    var hasBackgroundAgentTickerNeed: Bool {
+        guard !machineSleeping, let model = agentActivity else { return false }
+        return model.hasOpenOutsideAgentWork
+            || model.isAdapterEnabled(AgentAdapterRegistry.t3CodeID)
     }
 
     /// Driven by Daybook's single 1 Hz ticker; runs staleness checks and daily

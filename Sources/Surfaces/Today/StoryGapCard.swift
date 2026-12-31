@@ -48,7 +48,7 @@ struct StoryGapCard: View {
                     GapTrack(span: span, anatomy: anatomy)
                     Rectangle().fill(StoryStyle.line).frame(height: 1)
                     GapStretchList(anatomy: anatomy, stretches: anatomy.stretches)
-                    Text("Counted as neither work nor rest.")
+                    Text("This gap is excluded from your focus and rest totals.")
                         .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                 }
                 .padding(.horizontal, insets.leading)

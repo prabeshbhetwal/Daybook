@@ -130,6 +130,18 @@ extension SessionStore {
                 publishCorrectionError("That session is already back, or its stretches were rewritten since. Reopen the day to see it.")
                 return false
             }
+            guard out.isEmpty || out.allSatisfy({ engine.archive.records.contains($0) }) else {
+                if state.restructure == .split,
+                   let tailID = state.restructuredParts?.tail.id,
+                   hasLaterPart(of: tailID) {
+                    publishCorrectionError("This session was split again, so it can't be undone yet. Undo the later split first.")
+                } else if state.restructure == .split {
+                    publishCorrectionError("This session was changed after it was split, so it can't be undone yet. Undo the later change first.")
+                } else {
+                    publishCorrectionError("That session changed since, so this change can't be undone yet. Undo the later change first.")
+                }
+                return false
+            }
         }
         // Records in `out` leave the archive, and metadata retention then drops
         // their sidecar. An unreadable archive cannot prove a note is absent.
@@ -251,6 +263,12 @@ extension SessionStoreCorrectionState {
         case .removal?, .rewrite?, .addition?, nil:
             return nil
         }
+    }
+
+    /// A split is shown at the cut on the timeline and in Day Review.
+    var noticeDate: Date? {
+        if restructure == .split, let tail = restructuredParts?.tail { return tail.start }
+        return madeAt
     }
 
     /// What the day's notice says of a correction that swapped whole records.

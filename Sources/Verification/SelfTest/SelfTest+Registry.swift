@@ -359,6 +359,7 @@ extension SelfTest {
             + AskAppAndIconChecks.tests
             + DailyReviewChecks.performanceTests
             + HistoryGridPerformanceChecks.layoutTests
+            + BackgroundAgentAndSplitChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

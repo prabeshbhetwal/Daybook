@@ -160,7 +160,8 @@ struct AgentHistoryChart: Equatable {
     }
 
     static func toolTitle(_ adapterID: String) -> String {
-        AgentAdapterRegistry.descriptor(for: adapterID)?.plainTitle ?? "Coding tool"
+        if adapterID == "agent-ping" { return "Agent" }
+        return AgentAdapterRegistry.descriptor(for: adapterID)?.plainTitle ?? "Coding tool"
     }
 
     private static func seconds(_ spans: [DateInterval]) -> TimeInterval {
