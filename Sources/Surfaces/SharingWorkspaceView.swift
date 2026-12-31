@@ -458,6 +458,8 @@ final class SharingWorkspaceModel: ObservableObject {
         return message
     }
     private var teamReadGeneration = UUID()
+    // AppKit animations can occupy the global worker pool while the display sleeps.
+    private let readQueue = DispatchQueue(label: "com.prabesh.daybook.sharing", qos: .userInitiated)
 
     var activeConfirmation: Confirmation? {
         if exportPreview != nil { return .export }
@@ -559,6 +561,7 @@ final class SharingWorkspaceModel: ObservableObject {
     }
 
     func lookForPersonalUpdates() {
+        guard !isBusy else { return }
         invalidateExportAndTeam()
         invalidatePersonalPreviews()
         refreshImportState(after: store.recoverSharingIfNeeded())
@@ -583,7 +586,7 @@ final class SharingWorkspaceModel: ObservableObject {
             return
         }
         let writerID = settings.personalWriterID, seenSends = self.seenSends
-        DispatchQueue.global(qos: .userInitiated).async {
+        readQueue.async {
             let result: (SharingWorkspaceFiles.Found<SharingWorkspace.PersonalPayload>?, String?)
             do {
                 let files = try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: folder, excludingWriter: writerID, skipping: seenSends)
@@ -720,7 +723,7 @@ final class SharingWorkspaceModel: ObservableObject {
             report(failure, success: "")
             return
         }
-        DispatchQueue.global(qos: .userInitiated).async {
+        readQueue.async {
             let result: ([(file: String, payload: SharingWorkspace.TeamPayload)], String?)
             do {
                 let found = try SharingWorkspaceFiles.readTeamFiles(chosenFolder: folder)
@@ -829,7 +832,7 @@ final class SharingWorkspaceModel: ObservableObject {
     private func useICloudDrive(personal: Bool) {
         guard !isBusy else { return }
         isBusy = true
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        readQueue.async { [weak self] in
             let root = DataBackup.resolveICloudDriveRoot()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
