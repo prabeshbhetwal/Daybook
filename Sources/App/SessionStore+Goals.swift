@@ -91,12 +91,9 @@ extension SessionStore {
         return ([], DailyGoalList.active(engine.store.goalSnapshotsByDay[key] ?? []))
     }
 
-    /// Every active goal row for `day` (category targets, activity targets,
-    /// app limits, and activity limits) in the same order and figures as
-    /// `StoryRail`. Deduplicates an activity target when a category target
-    /// already represents the same `AppPurpose`.
-    func unifiedGoalRows(on day: Date) -> [UnifiedGoalRow] {
-        let reading = storyRailDay(on: day)
+    /// Reached targets count toward the menu-bar checkmark. Limits are ceilings
+    /// for the day, so being below one cannot earn a checkmark.
+    func unifiedGoalTargets(on day: Date) -> [UnifiedGoalRow] {
         let cats = categoryGoals(on: day)
         let coveredPurposes = Set(cats.compactMap { AppPurpose.matching(workType: $0.type) })
         var rows: [UnifiedGoalRow] = cats.map { item in
@@ -117,8 +114,14 @@ extension SessionStore {
                                        achieved: target.achieved,
                                        kind: .activityTarget(target.purpose)))
         }
-        let isToday = Calendar.current.isDate(day, inSameDayAs: now())
-        if isToday {
+        return rows
+    }
+
+    /// The targets and limits shown in the popover and Story rail, in order.
+    func unifiedGoalRows(on day: Date) -> [UnifiedGoalRow] {
+        var rows = unifiedGoalTargets(on: day)
+        if Calendar.current.isDate(day, inSameDayAs: now()) {
+            let reading = storyRailDay(on: day)
             for limit in appLimits(ranked: reading.apps) {
                 rows.append(UnifiedGoalRow(id: "app-\(limit.bundleID)",
                                            name: limit.name,

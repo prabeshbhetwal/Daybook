@@ -42,7 +42,7 @@ struct PopoverFooter: View {
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .openSettings))
             footerButton("Quit", help: "Quit Daybook") { NSApp.terminate(nil) }
         }
-        .font(Tokens.Typography.body)
+        .font(Tokens.Typography.meta)
     }
 
     private func footerButton(_ title: String, help: String, action: @escaping () -> Void) -> some View {

@@ -787,17 +787,17 @@ struct FocusHero: View {
             }
             VStack(alignment: compact ? .leading : .center, spacing: 2.zoomed) {
                 Text(store.activeIntent)
-                    .font(compact ? Tokens.Typography.rowTitle : Tokens.Typography.heading)
+                    .font(compact && !wide ? Tokens.Typography.compactRowTitle : Tokens.Typography.heading)
                     .lineLimit(2)
                     .multilineTextAlignment(compact ? .leading : .center)
                     .help(store.activeIntent)
                 Label(store.activeSessionDetail, systemImage: store.activeWorkType.symbolName)
-                    .font(Tokens.Typography.body)
+                    .font(compact && !wide ? Tokens.Typography.meta : Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                 LiveHeroThreadSummary(store: store, clock: store.clock, compact: compact)
                 if let detail {
                     Text(detail)
-                        .font(Tokens.Typography.body)
+                        .font(compact && !wide ? Tokens.Typography.meta : Tokens.Typography.body)
                         .foregroundStyle(StoryStyle.supportingInk)
                         .multilineTextAlignment(compact ? .leading : .center)
                         .fixedSize(horizontal: false, vertical: true)

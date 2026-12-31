@@ -44,7 +44,7 @@ struct PopoverPomodoroSection: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     Text("Pomodoro")
-                        .font(Tokens.Typography.label)
+                        .font(Tokens.Typography.rowTitle)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Text(durations: "\(workMinutes)m · \(config.cycleMode.shortTitle)")
@@ -104,7 +104,7 @@ struct PopoverPomodoroSection: View {
                         .foregroundStyle(pomo.phase == .workOvertime ? StoryStyle.attentionInk : StoryStyle.supportingInk)
                         .accessibilityHidden(true)
                     Text("Pomodoro")
-                        .font(Tokens.Typography.label)
+                        .font(Tokens.Typography.rowTitle)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .fixedSize()

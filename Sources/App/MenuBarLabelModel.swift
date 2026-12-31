@@ -56,7 +56,7 @@ struct MenuBarDisplay: Equatable {
     /// the place of the session's time: a paused session's frozen minutes
     /// beside a cup would read as the break's.
     init(state: SessionState, elapsed: TimeInterval, needsAttention: Bool,
-         goal: GoalProgress, showsTime: Bool,
+         goal: GoalProgress, showsTime: Bool, dailyTargetsMet: Bool = true,
          breakRemaining: TimeInterval? = nil, showsBreakCountdown: Bool = true,
          agentWaitingCount: Int = 0,
          pomodoro: MenuBarPomodoroSnapshot? = nil) {
@@ -65,7 +65,7 @@ struct MenuBarDisplay: Equatable {
         self.agentWaitingCount = max(0, agentWaitingCount)
         self.needsAttention = needsAttention || self.agentWaitingCount > 0
         progress = (min(1, max(0, goal.share)) * Self.progressSteps).rounded() / Self.progressSteps
-        isMet = goal.isMet
+        isMet = goal.goal > 0 && goal.isMet && dailyTargetsMet
         isOnBreak = breakRemaining != nil
 
         let visiblePomodoro: MenuBarPomodoroSnapshot? = {
@@ -180,11 +180,16 @@ struct MenuBarDisplay: Equatable {
                 isBreakPomodoro: store.activeBreakIsPomodoro
             )
         }
+        let goal = store.goal
+        // Use the same current-day targets as the popover. Skip reading their
+        // credit until today's overall focus goal is met.
+        let dailyTargetsMet = goal.isMet && store.unifiedGoalTargets(on: store.now()).allSatisfy(\.isMet)
         self.init(state: store.state,
                   elapsed: store.elapsed,
                   needsAttention: store.pendingAway != nil,
-                  goal: store.goal,
+                  goal: goal,
                   showsTime: store.menuBarShowsTime,
+                  dailyTargetsMet: dailyTargetsMet,
                   breakRemaining: store.isOnBreak ? store.breakRemaining : nil,
                   showsBreakCountdown: store.menuBarShowsBreakCountdown,
                   agentWaitingCount: store.agentWaitingCount,
