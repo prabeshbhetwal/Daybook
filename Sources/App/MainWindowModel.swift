@@ -859,10 +859,12 @@ struct HistorySessionPick: Hashable {
 
     /// History, with the cursor in its search field.
     func findInHistory() {
-        // Mounting the timeline can synchronously restore a picked session.
-        // Publish Find first so the field owns focus during that transition.
+        // Announce Find before a new timeline can restore its saved session.
+        // Reopening an active timeline would consume the request mid-command.
         historySearchFocusRequest &+= 1
-        open(tab: .review)
+        if workspace != .history || historyPage != .timeline || sheet != nil || reportSession != nil {
+            open(tab: .review)
+        }
     }
 
     /// History, with its calendar open to pick a day.
