@@ -859,8 +859,10 @@ struct HistorySessionPick: Hashable {
 
     /// History, with the cursor in its search field.
     func findInHistory() {
-        open(tab: .review)
+        // Mounting the timeline can synchronously restore a picked session.
+        // Publish Find first so the field owns focus during that transition.
         historySearchFocusRequest &+= 1
+        open(tab: .review)
     }
 
     /// History, with its calendar open to pick a day.

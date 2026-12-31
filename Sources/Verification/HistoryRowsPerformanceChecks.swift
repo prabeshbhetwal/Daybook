@@ -423,6 +423,18 @@ enum HistoryRowsPerformanceChecks: CheckSuite {
                         HistoryPerformance.settle(host)
                         expect(store.historyFilter.isActive && HistoryPerformance.counts["searchRail.body", default: 0] > 0,
                                "clearing the picked result did not restore the search summary", &problems)
+
+                        // Find on another page must take precedence over restoring the saved pick.
+                        navigation.selectHistory(session: pick.thread, on: day)
+                        HistoryPerformance.settle(host)
+                        navigation.showHistory(.projects)
+                        HistoryPerformance.settle(host)
+                        let previousScroll = navigation.historyScrollRequest
+                        navigation.findInHistory()
+                        HistoryPerformance.settle(host)
+                        expect(navigation.historyPage == .timeline && !navigation.hasPendingHistorySearchFocus
+                               && navigation.historyScrollRequest == previousScroll && window.firstResponder is NSTextView,
+                               "Find from Projects lost the editor to a saved result", &problems)
                     }
                 }
             }

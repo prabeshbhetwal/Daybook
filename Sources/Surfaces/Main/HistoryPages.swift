@@ -55,6 +55,7 @@ struct HistoryPages: View {
     private func revealPickedSessionAfterMount() {
         guard let pick = navigation.historySession, !navigation.hasPendingHistorySearchFocus else { return }
         let request = navigation.historyScrollRequest
+        let findRequest = navigation.historySearchFocusRequest
         let generation = timelineLifecycle.generation
         let filter = store.historyFilter
         DispatchQueue.main.async {
@@ -62,6 +63,7 @@ struct HistoryPages: View {
                   navigation.workspace == .history, navigation.historyPage == .timeline,
                   navigation.historySession == pick, navigation.historyScrollRequest == request,
                   store.historyFilter == filter,
+                  navigation.historySearchFocusRequest == findRequest,
                   !navigation.hasPendingHistorySearchFocus, store.historyShowsSession(pick) else { return }
             navigation.revealHistory(target: pick.scrollID, focus: nil)
         }
