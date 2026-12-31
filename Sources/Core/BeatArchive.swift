@@ -29,6 +29,9 @@ final class BeatArchive {
     static let cachedDayLimit = 8
     /// Moves whenever the beats a reader would see have changed.
     private(set) var revision = 0
+    private var changes = ArchiveChangeReach()
+
+    func revision(reaching end: Date) -> Int { changes.revision(reaching: end) }
     /// Directory listings and day files read from disk. A check reads it to show a pass touched none.
     private(set) var diskReads = 0
     /// Every call that inspects the archive's day index (cached or from disk).
@@ -67,6 +70,8 @@ final class BeatArchive {
             cachedDayNames = names
         }
         revision += 1
+        // Goal readings use whole days. Collapse frequent appends into a single day boundary.
+        changes.record(from: activeCalendar.startOfDay(for: beat.start), revision: revision)
     }
 
     /// Sorted by start then offset, each (start, offset) once: a pause or a restart inside one
@@ -124,6 +129,7 @@ final class BeatArchive {
         if removed > 0 {
             cachedDayNames?.removeAll { $0 < keepFrom }
             revision += 1
+            changes.record(from: .distantPast, revision: revision)
         }
         return removed
     }

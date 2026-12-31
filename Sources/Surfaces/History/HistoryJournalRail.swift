@@ -46,13 +46,13 @@ enum HistoryRailScope: Equatable {
 /// nothing from any other time frame.
 struct HistoryJournalRail: View {
     @ObservedObject var store: SessionStore
-    @ObservedObject var navigation: MainWindowModel
+    let navigation: MainWindowModel
     @ObservedObject var settings: SettingsModel
     @Environment(\.focusInterfaceDensity) private var density
 
     var body: some View {
         #if DAYBOOK_VERIFICATION
-        let _ = HistoryPerformance.count("rail.body")
+        let _ = HistoryPerformance.count("rail.body", store: store)
         #endif
         let scope = self.scope
         if store.historyFilter.isActive, !scope.isSession {
@@ -71,6 +71,7 @@ struct HistoryJournalRail: View {
         case .day(let day):
             // The dashboard's own rail, for this day. It sets its own insets.
             StoryRail(store: store, navigation: navigation, settings: settings, day: day)
+                .equatable()
                 .storyRenderEvidence(.historyDayRail)
         case .period(let place):
             padded(HistoryPeriodRail(store: store, navigation: navigation, place: place)
@@ -90,21 +91,12 @@ struct HistoryJournalRail: View {
     }
 
     private var scope: HistoryRailScope {
+        let selection = navigation.historySelection
         var session: DaySession?
-        if let pick = navigation.historySession {
+        if let pick = selection.session, store.historyShowsSession(pick) {
             session = store.journalSession(thread: pick.thread, on: pick.day)
-            // A search that hides the session hides it from the rail too.
-            // The app's own story also lists the session still running, which
-            // the search's journal does not hold yet.
-            if store.historyFilter.isActive, let found = session,
-               !store.historyJournal().contains(where: { entry in
-                   if case .day(let row) = entry, row.date == pick.day { return row.threads?.contains(found.threadID) ?? true }
-                   return false
-               }),
-               store.historyAppLens()?.sessions.contains(where: { $0.threadID == found.threadID && $0.day == pick.day })
-                   != true { session = nil }
         }
-        return HistoryRailScope.resolve(open: navigation.historyOpen, session: session, pick: navigation.historySession)
+        return HistoryRailScope.resolve(open: selection.open, session: session, pick: selection.session)
     }
 }
 
@@ -132,9 +124,24 @@ struct HistoryRailHeading: View {
 /// year or the record, its best month; for a month or week, its best day.
 struct HistoryPeriodRail: View {
     @ObservedObject var store: SessionStore
-    @ObservedObject var navigation: MainWindowModel
+    let navigation: MainWindowModel
     /// nil: the top period.
     let place: HistoryPlace?
+    @State private var loadedFacts: (selection: Selection, key: InsightReadingKey, value: InsightRangeFacts)?
+    @State private var reload = 0
+    @State private var monthClaim = UUID()
+
+    private struct Selection: Equatable {
+        let store: ObjectIdentifier
+        let place: HistoryPlace?
+        let span: DateInterval
+    }
+
+    private struct FactsRequest: Equatable {
+        let selection: Selection
+        let key: InsightReadingKey
+        let reload: Int
+    }
 
     /// Which reading covers a place: a week is its own days (a week at the
     /// record's edge, or under one of the two months it straddles, is
@@ -167,13 +174,19 @@ struct HistoryPeriodRail: View {
 
     var body: some View {
         #if DAYBOOK_VERIFICATION
-        let _ = HistoryPerformance.count("periodRail.body")
+        let _ = HistoryPerformance.count("periodRail.body", store: store)
         #endif
-        let calendar = SessionStore.historyCalendar
+        let calendar = store.periodCalendar
         let top = store.historyTop()
+        let selection = Selection(store: ObjectIdentifier(store), place: place, span: place?.span ?? top.span)
         let read = Self.reading(for: place, top: top, calendar: calendar)
-        let facts = store.insightRangeFacts(scope: read.scope, anchoredAt: read.anchor, limit: read.limit,
-                                            calendar: calendar)
+        let key = store.insightCacheKey(scope: read.scope, anchor: read.anchor, limit: read.limit, calendar: calendar)
+        let fresh = loadedFacts.flatMap { $0.selection == selection && $0.key == key ? $0.value : nil }
+            ?? store.cachedHistoryPeriodFacts(for: key)
+        let facts = fresh ?? loadedFacts.flatMap {
+            $0.selection == selection && key.canDisplayWhileRefreshing($0.key) ? $0.value : nil
+        }
+        let isRefreshing = fresh == nil && facts != nil
         let summary = store.historySummary(for: place)
         let title = place.map {
             $0.level == .month ? DateFormats.monthYear($0.start, in: calendar.timeZone)
@@ -182,20 +195,30 @@ struct HistoryPeriodRail: View {
         let outcome = Self.outcome(summary)
         let pomoStats = store.pomodoroStats(in: place?.span ?? top.span, calendar: calendar)
         let isCurrentMonth = Self.showsThisMonth(place: place, top: top)
-        let surface = store.insightSurface(for: .month)
-        let hasTiles = !facts.categories.isEmpty
-            || facts.bestWindow != nil
+        let monthStamp = isCurrentMonth ? store.currentInsightMonthStamp : nil
+        let surface = monthStamp.flatMap { store.historyMonthSurface(for: $0) }
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.periodRendered(fresh != nil && (!isCurrentMonth || surface != nil) ? key : nil)
+        #endif
+        let bestWindow = facts?.bestWindow
+        let hasTiles = facts?.categories.isEmpty == false
+            || bestWindow != nil
             || (summary.best != nil && summary.focusedDays > 1)
             || !pomoStats.isEmpty
-            || !facts.goalRates.isEmpty
-            || !facts.apps.isEmpty
+            || facts?.goalRates.isEmpty == false
+            || facts?.apps.isEmpty == false
             || isCurrentMonth
         return VStack(alignment: .leading, spacing: Tokens.Space.m) {
             HistoryRailHeading(title: title, detail: outcome)
-            if !facts.categories.isEmpty {
+            if isRefreshing {
+                Text("Updating period details…")
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+            if let facts, !facts.categories.isEmpty {
                 StoryTile(title: "Focus by category", trailing: nil) {
                     CategoryShareBar(shares: facts.categories)
-                    if isCurrentMonth, let placed = surface.categories {
+                    if let placed = surface?.categories {
                         Text("Where each lands in the day: \(placed.headline).")
                             .font(Tokens.Typography.body)
                             .foregroundStyle(StoryStyle.supportingInk)
@@ -203,7 +226,7 @@ struct HistoryPeriodRail: View {
                     }
                 }
             }
-            if let window = facts.bestWindow {
+            if let window = bestWindow, let facts {
                 StoryTile(title: "Best two hours", trailing: nil) {
                     Text(HistoryHours.span(from: window.startHour))
                         .font(Tokens.Typography.heading)
@@ -215,10 +238,10 @@ struct HistoryPeriodRail: View {
             }
             bestTile(summary, calendar: calendar)
             pomodoroPeriodTile(stats: pomoStats)
-            if !facts.goalRates.isEmpty { goalsTile(facts.goalRates) }
-            if !facts.apps.isEmpty { appsTile(facts.apps) }
-            if isCurrentMonth { soFar(surface) }
-            if !hasTiles && outcome == nil {
+            if let facts, !facts.goalRates.isEmpty { goalsTile(facts.goalRates) }
+            if let facts, !facts.apps.isEmpty { appsTile(facts.apps).disabled(isRefreshing) }
+            if let surface { soFar(surface) }
+            if fresh != nil && !hasTiles && outcome == nil {
                 Text(store.historyDays.isEmpty
                      ? "Your summary, top apps, and rhythms will appear here once you record a session."
                      : "No focus sessions recorded in this period.")
@@ -227,9 +250,24 @@ struct HistoryPeriodRail: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .onAppear { store.setInsightsVisible(isCurrentMonth) }
-        .onChange(of: isCurrentMonth) { _, isCurrent in store.setInsightsVisible(isCurrent) }
-        .onDisappear { store.setInsightsVisible(false) }
+        .task(id: FactsRequest(selection: selection, key: key, reload: reload)) { @MainActor in
+            let value = await store.loadHistoryPeriodFacts(for: key)
+            guard !Task.isCancelled else { return }
+            if let value, store.isCurrentHistoryPeriodKey(key) {
+                loadedFacts = (selection, key, value)
+            } else {
+                // Evidence can move silently. A render rebuilds the current
+                // selection and key before SwiftUI schedules another attempt.
+                reload &+= 1
+            }
+        }
+        .task(id: monthStamp) { @MainActor in
+            if monthStamp != nil { await store.showHistoryMonthInsights(claim: monthClaim) }
+        }
+        .onChange(of: isCurrentMonth) { _, visible in
+            if !visible { store.setHistoryMonthInsightsVisible(false, claim: monthClaim) }
+        }
+        .onDisappear { store.setHistoryMonthInsightsVisible(false, claim: monthClaim) }
     }
 
     /// The best month of a year or the record; the best day of a month or week.
@@ -377,7 +415,7 @@ struct HistoryPeriodRail: View {
 /// its apps, its note in full, and the way into its day.
 struct HistorySessionRail: View {
     @ObservedObject var store: SessionStore
-    @ObservedObject var navigation: MainWindowModel
+    let navigation: MainWindowModel
     let session: DaySession
     let day: Date
     let apps: [AppRank]
@@ -388,7 +426,7 @@ struct HistorySessionRail: View {
 
     var body: some View {
         #if DAYBOOK_VERIFICATION
-        let _ = HistoryPerformance.count("sessionRail.body")
+        let _ = HistoryPerformance.count("sessionRail.body", store: store)
         #endif
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
             if store.historyFilter.isActive {

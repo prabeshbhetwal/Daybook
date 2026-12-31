@@ -117,7 +117,7 @@ enum HistorySearchText {
 /// with its use outside sessions listed where it fell.
 struct HistorySearchColumn: View {
     @ObservedObject var store: SessionStore
-    @ObservedObject var navigation: MainWindowModel
+    let navigation: MainWindowModel
     let entries: [JournalEntry]
     let lens: HistoryAppLens?
     var onTakeFocus: (() -> Void)? = nil
@@ -127,7 +127,8 @@ struct HistorySearchColumn: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.l) {
             headline
-            HistoryResultChart(firstDay: store.historyTop().firstDay, today: store.now(),
+            HistoryResultChart(firstDay: store.historyTop().firstDay,
+                               today: store.periodCalendar.startOfDay(for: store.now()),
                                values: chartValues, isLens: lens != nil, appBundleID: lens?.bundleID,
                                calendar: store.periodCalendar, searchedSpan: store.historyFilter.span,
                                onPick: { day in navigation.revealHistory(target: JournalEntry.dayID(day), focus: nil) })
@@ -154,12 +155,16 @@ struct HistorySearchColumn: View {
     /// Each day's figure: the app's time in and out of sessions, or the
     /// matched focus.
     private var chartValues: [Date: HistoryResultChart.Value] {
+        let calendar = store.periodCalendar
         var values: [Date: HistoryResultChart.Value] = [:]
         if let lens {
-            for day in lens.days { values[day.day] = .init(primary: day.inSession, secondary: day.outside) }
+            values.reserveCapacity(lens.days.count)
+            for day in lens.days {
+                values[calendar.startOfDay(for: day.day)] = .init(primary: day.inSession, secondary: day.outside)
+            }
         } else {
             for case .day(let day) in entries where day.focused > 0 {
-                values[store.periodCalendar.startOfDay(for: day.date)] = .init(primary: day.focused, secondary: 0)
+                values[calendar.startOfDay(for: day.date)] = .init(primary: day.focused, secondary: 0)
             }
         }
         return values

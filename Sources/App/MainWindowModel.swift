@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import Combine
+import Observation
 
 enum AppTab: String, CaseIterable, Identifiable {
     case focus
@@ -173,7 +174,7 @@ struct HistorySessionPick: Hashable {
 
 /// The window's route. `AppTab` is only the vocabulary callers use to ask for
 /// a place; what is showing is `workspace`, `sheet` and the session strip.
-@MainActor final class MainWindowModel: ObservableObject {
+@MainActor final class MainWindowModel: ObservableObject, Observable {
     @Published private(set) var workspace: MainReadingWorkspace = .story
     @Published private(set) var historyPage: HistoryPage = .timeline
     @Published private(set) var agentHistoryScope: AgentHistoryScope = .today
@@ -182,13 +183,42 @@ struct HistorySessionPick: Hashable {
     @Published private(set) var historyScrollRequest = 0
     /// The rows open in History, root first. One row per level; opening a
     /// sibling folds the row that was open there.
-    @Published private(set) var historyOpen: [HistoryPlace] = []
+    @Published private(set) var historyOpen: [HistoryPlace] = [] {
+        willSet { historySelectionObservation.willSet(self, keyPath: \.historySelection) }
+        didSet { historySelectionObservation.didSet(self, keyPath: \.historySelection) }
+    }
     /// The session the rail describes, under an open day.
-    @Published private(set) var historySession: HistorySessionPick?
+    @Published private(set) var historySession: HistorySessionPick? {
+        willSet { historySelectionObservation.willSet(self, keyPath: \.historySelection) }
+        didSet { historySelectionObservation.didSet(self, keyPath: \.historySelection) }
+    }
+
+    private let historySelectionObservation = ObservationRegistrar()
+
+    /// The rail tracks only the published path and session.
+    var historySelection: (open: [HistoryPlace], session: HistorySessionPick?) {
+        historySelectionObservation.access(self, keyPath: \.historySelection)
+        return (historyOpen, historySession)
+    }
+
     /// The row the keyboard stands on.
     @Published private(set) var historyFocus: HistoryFocus?
+
+    /// Published supplies its current value synchronously. Reading historyFocus
+    /// directly in a row initializer subscribes its parent to every key press.
+    var historyFocusedRowSnapshot: HistoryPlace? {
+        var current: HistoryPlace?
+        _ = $historyFocus.first().sink { focus in
+            if case .row(let place) = focus { current = place }
+        }
+        return current
+    }
+
     /// The row to bring into view when `historyScrollRequest` bumps.
     @Published private(set) var historyScrollTarget: String?
+    /// The filter active when `historyScrollRequest` was issued. Not published:
+    /// it travels with the request so a later filter change cannot restamp it.
+    private(set) var historyScrollFilter = HistoryFilter()
     private var historyPrepared = false
 
     /// The day History is inspecting: an open day, or a picked session's day.
@@ -412,6 +442,12 @@ struct HistorySessionPick: Hashable {
         return depth >= 0 && depth <= historyOpen.count ? depth : nil
     }
 
+    private func issueHistoryScroll(target: String) {
+        if historyScrollTarget != target { historyScrollTarget = target }
+        historyScrollFilter = store?.historyFilter ?? HistoryFilter()
+        historyScrollRequest &+= 1
+    }
+
     /// Click or Return on a row: open it, folding the sibling that was open
     /// at its level; or fold it and everything under it.
     func toggleHistory(_ place: HistoryPlace) {
@@ -420,22 +456,27 @@ struct HistorySessionPick: Hashable {
         let closing = historyOpen.indices.contains(depth) && historyOpen[depth] == place
         guard closing || store.historyRows(under: parent).contains(where: { $0.place == place && !$0.isEmpty }) else { return }
         animated(Tokens.Motion.reveal) {
-            historySession = nil
-            historyOpen = Array(historyOpen.prefix(depth)) + (closing ? [] : [place])
+            let newOpen = Array(historyOpen.prefix(depth)) + (closing ? [] : [place])
+            if historySession != nil { historySession = nil }
+            if historyOpen != newOpen { historyOpen = newOpen }
             // Closing a day restores the overview above the tree. Keep the
             // row in view, including an empty day reached through the grid.
-            historyScrollTarget = place.id
-            historyScrollRequest &+= 1
-            historyFocus = .row(place)
+            issueHistoryScroll(target: place.id)
+            if historyFocus != .row(place) { historyFocus = .row(place) }
         }
     }
 
     /// The path bar: bring a place on the open path back into view, with the
     /// keyboard on it. Nothing folds; the path is where the reader already is.
     func revealHistory(target: String, focus: HistoryFocus?) {
-        if let focus { animated(Tokens.Motion.selection) { historyFocus = focus } }
-        historyScrollTarget = target
-        historyScrollRequest &+= 1
+        if let focus, historyFocus != focus {
+            animated(Tokens.Motion.selection) {
+                historyFocus = focus
+                issueHistoryScroll(target: target)
+            }
+        } else {
+            issueHistoryScroll(target: target)
+        }
     }
 
     /// A place on the path bar clicked: go there, as a file browser goes to a
@@ -450,11 +491,13 @@ struct HistorySessionPick: Hashable {
         }
         // Instant, as a file browser changes folder: an animated fold of a
         // long day kept shrinking under the scroll that followed it.
-        historySession = nil
-        historyOpen = Array(historyOpen.prefix(depth))
-        historyFocus = place.map(HistoryFocus.row)
-        historyScrollTarget = place?.id ?? HistoryPath.topID
-        historyScrollRequest &+= 1
+        let newOpen = Array(historyOpen.prefix(depth))
+        let newFocus = place.map(HistoryFocus.row)
+        let newTarget = place?.id ?? HistoryPath.topID
+        if historySession != nil { historySession = nil }
+        if historyOpen != newOpen { historyOpen = newOpen }
+        if historyFocus != newFocus { historyFocus = newFocus }
+        issueHistoryScroll(target: newTarget)
     }
 
     /// Escape: fold the deepest open row. False when nothing was open.
@@ -482,12 +525,11 @@ struct HistorySessionPick: Hashable {
                                                                    end: HistoryTreeBuilder.dayAfter(start, calendar: calendar)))]
         }
         animated(Tokens.Motion.reveal) {
-            historySession = nil
-            historyOpen = path
+            if historySession != nil { historySession = nil }
+            if historyOpen != path { historyOpen = path }
             if let last = path.last {
-                historyFocus = .row(last)
-                historyScrollTarget = last.id
-                historyScrollRequest &+= 1
+                if historyFocus != .row(last) { historyFocus = .row(last) }
+                issueHistoryScroll(target: last.id)
             }
         }
     }
@@ -508,11 +550,12 @@ struct HistorySessionPick: Hashable {
             return
         }
         animated(Tokens.Motion.reveal) {
-            historySession = nil
-            historyOpen = Array(path.prefix(through: index))
-            historyFocus = .row(path[index])
-            historyScrollTarget = path[index].id
-            historyScrollRequest &+= 1
+            let newOpen = Array(path.prefix(through: index))
+            let newFocus = HistoryFocus.row(path[index])
+            if historySession != nil { historySession = nil }
+            if historyOpen != newOpen { historyOpen = newOpen }
+            if historyFocus != newFocus { historyFocus = newFocus }
+            issueHistoryScroll(target: path[index].id)
         }
     }
 
@@ -521,9 +564,12 @@ struct HistorySessionPick: Hashable {
     func selectHistory(session thread: UUID, on day: Date) {
         let day = SessionStore.historyCalendar.startOfDay(for: day)
         if historyOpen.last?.level != .day || historyOpen.last?.start != day { openHistory(day: day) }
+        let pick = HistorySessionPick(thread: thread, day: day)
+        let focus = HistoryFocus.session(thread: thread, day: day)
+        guard historySession != pick || historyFocus != focus else { return }
         animated(Tokens.Motion.selection) {
-            historySession = HistorySessionPick(thread: thread, day: day)
-            historyFocus = .session(thread: thread, day: day)
+            if historySession != pick { historySession = pick }
+            if historyFocus != focus { historyFocus = focus }
         }
     }
 
@@ -548,13 +594,17 @@ struct HistorySessionPick: Hashable {
         }
         // A key press moves at once: motion on an action repeated
         // hundreds of times a day reads as lag.
-        historyFocus = next
-        if case .session(let thread, let day) = next { historySession = HistorySessionPick(thread: thread, day: day) }
-        switch next {
-        case .row(let place): historyScrollTarget = place.id
-        case .session(let thread, let day): historyScrollTarget = HistorySessionPick(thread: thread, day: day).scrollID
+        if historyFocus != next { historyFocus = next }
+        if case .session(let thread, let day) = next {
+            let pick = HistorySessionPick(thread: thread, day: day)
+            if historySession != pick { historySession = pick }
         }
-        historyScrollRequest &+= 1
+        let target: String
+        switch next {
+        case .row(let place): target = place.id
+        case .session(let thread, let day): target = HistorySessionPick(thread: thread, day: day).scrollID
+        }
+        issueHistoryScroll(target: target)
     }
 
     /// Return: open or fold the focused row; select the focused session.
@@ -809,8 +859,12 @@ struct HistorySessionPick: Hashable {
 
     /// History, with the cursor in its search field.
     func findInHistory() {
-        open(tab: .review)
+        // Announce Find before a new timeline can restore its saved session.
+        // Reopening an active timeline would consume the request mid-command.
         historySearchFocusRequest &+= 1
+        if workspace != .history || historyPage != .timeline || sheet != nil || reportSession != nil {
+            open(tab: .review)
+        }
     }
 
     /// History, with its calendar open to pick a day.

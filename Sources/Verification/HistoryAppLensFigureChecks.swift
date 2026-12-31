@@ -27,6 +27,33 @@ enum HistoryAppLensFigureChecks: CheckSuite {
         AppUsageSession(bundleID: "qwen", appName: "Qwen", start: start, end: end)
     }
 
+    static let calendarTests: [(String, () -> [String])] = [
+        ("History app visits join across short gaps but split at real midnights on both DST changes",
+         outsideSittings)
+    ]
+
+    private static func outsideSittings() -> [String] {
+        var problems: [String] = []
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        for (month, date, hours) in [(3, 8, 23), (11, 1, 25)] {
+            let start = calendar.date(from: DateComponents(year: 2026, month: month, day: date))!
+            let end = calendar.date(byAdding: .day, value: 1, to: start)!
+            let first = qwen(start.addingTimeInterval(-60), end.addingTimeInterval(60))
+            let second = qwen(end.addingTimeInterval(360), end.addingTimeInterval(420))
+            let third = qwen(end.addingTimeInterval(721), end.addingTimeInterval(781))
+            let lens = HistoryAppLens.build(bundleID: "qwen", records: [],
+                                            usage: SortedUsage([third, second, first, first]), calendar: calendar)
+            let daySeconds = Double(hours * 3_600)
+            expect(lens.outside.map(\.seconds) == [60, 120, daySeconds, 60] && lens.outside[1].span.duration == 420,
+                   "The \(hours)-hour day's sittings included a gap or crossed midnight", &problems)
+            expect(lens.usedByDay[start] == daySeconds && lens.outsideTotal == daySeconds + 240
+                   && lens.hoursOutside.reduce(0, +) == lens.outsideTotal,
+                   "Day and hour totals disagreed for the \(hours)-hour day", &problems)
+        }
+        return problems
+    }
+
     /// Records A (9–10) and B (9:30–10:30) overlap, and C (9:10–9:20) lies
     /// inside A; Qwen is in front 9:40–9:50, recorded twice, and 11:00–11:05
     /// outside, recorded twice. Dia is in front 9:00–9:10, recorded twice.

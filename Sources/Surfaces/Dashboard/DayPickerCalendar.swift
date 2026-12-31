@@ -89,10 +89,12 @@ struct DayPickerCalendar: View {
         .padding(Tokens.Space.l)
         .frame(width: cellWidth * 7 + gap * 6 + Tokens.Space.l * 2)
         .overlay(alignment: .topLeading) {
+            // A zero-size target can leave keyboard focus on another control.
             Color.clear
-                .frame(width: 0, height: 0)
-                .offset(x: -4_000) // zoom: fixed, off-edge keyboard focus proxy
+                .frame(width: 1, height: 1)
                 .focusable()
+                .focusEffectDisabled()
+                .allowsHitTesting(false)
                 .focused($gridFocused)
                 .accessibilityHidden(true)
         }

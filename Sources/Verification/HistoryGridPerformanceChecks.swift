@@ -8,6 +8,66 @@ enum HistoryGridPerformanceChecks: CheckSuite {
         ("Opening a History month draws the overview grid at most once", openingMonth),
     ]
 
+    static let interactionTests: [(String, () -> [String])] = [
+        ("The first live grid update reuses unchanged ink and spotlight", firstLiveUpdate),
+        ("History month input covers half gaps and skips blank corners", HistoryGridViewChecks.monthInputGeometry),
+        ("History day controls preserve dates, labels, hover, click and keyboard activation", dayControls)
+    ]
+
+    private static func dayControls() -> [String] {
+        MainActor.assumeIsolated {
+            let calendar = HistoryTreeChecks.calendar
+            let today = HistoryTreeChecks.date(11, 15)
+            let rows = [HistoryTreeChecks.row(10, 30, focused: 600, sessions: 1)]
+            let top = HistoryTreeBuilder.top(days: rows, today: today, calendar: calendar)
+            let index = HistoryTreeBuilder.index(rows, calendar: calendar)
+            guard let block = HistoryDayGridBuilder.grid(top: top, byDate: index, calendar: calendar)?.blocks.last,
+                  let cell = block.cells.first(where: \.isToday) else { return ["Missing month fixture"] }
+            let link = HistoryGridLink()
+            let days = HistoryGridDays(leadingBlanks: block.leadingBlanks, hitSize: 15)
+            var picks: [Date] = []
+            let input = HistoryGridMonthInput(block: block, days: days, cellSize: 12, calendar: calendar,
+                                              link: link, onPickDay: { picks.append($0) }, month: HistoryGridLink.Month())
+            return hosted(input, size: days.size(count: block.cells.count)) { host in
+                func month(in view: NSView) -> HistoryGridMonthInput.MonthView? {
+                    if let found = view as? HistoryGridMonthInput.MonthView { return found }
+                    return view.subviews.compactMap(month).first
+                }
+                guard let view = month(in: host), let window = view.window else { return ["Missing day controls"] }
+                let buttons = view.subviews.compactMap { $0 as? NSButton }
+                let label = HistoryGridWords.spokenDay(cell, calendar: calendar)
+                let expected = HistoryDayGridView.recordedCells(block).map { HistoryGridWords.spokenDay($0, calendar: calendar) }
+                let children = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityProtocol }
+                guard buttons.compactMap({ $0.accessibilityLabel() }) == expected,
+                      children.compactMap({ $0.accessibilityLabel() }) == expected,
+                      let day = children.first(where: { $0.accessibilityLabel() == label }),
+                      let button = buttons.first(where: { $0.accessibilityLabel() == label }),
+                      day.accessibilityRole() == .button, day.accessibilityPerformPress() == true else {
+                    return ["Day controls lost their dates, order, spoken labels or VoiceOver press action"]
+                }
+                let point = NSPoint(x: button.frame.midX, y: button.frame.midY)
+                guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 2,
+                                                 windowNumber: window.windowNumber, context: nil, characters: " ",
+                                                 charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)
+                else { return ["Could not construct keyboard event"] }
+                view.updatePointer(at: point)
+                guard link.day == today, link.span == block.month,
+                      view.view(view, stringForToolTip: 0, point: point, userData: nil)
+                        == HistoryGridWords.readout(cell, calendar: calendar) else {
+                    return ["Hover and tooltip did not reach today's button"]
+                }
+                view.updatePointer(at: CGPoint(x: -1, y: point.y))
+                guard link.day == nil, link.span == nil else { return ["Hover persisted outside the month"] }
+                if button.canBecomeKeyView, !window.makeFirstResponder(button) || window.firstResponder !== button {
+                    return ["Day control could not take keyboard focus"]
+                }
+                button.performClick(nil)
+                button.keyDown(with: key)
+                return picks == [today, today, today] ? [] : ["Day activation picked \(picks)"]
+            }
+        }
+    }
+
     static let layoutTests: [(String, () -> [String])] = [
         ("History reuses month measurements while wrapping and placing the grid", reusesMeasurements),
         ("Opening a year of History draws only today's outline", openingYear),
@@ -53,8 +113,8 @@ enum HistoryGridPerformanceChecks: CheckSuite {
             guard let grid = HistoryDayGridBuilder.grid(top: top, byDate: index, calendar: calendar),
                   grid.blocks.count == 12 else { return ["the fixture did not cover twelve months"] }
             let link = HistoryGridLink()
-            let view = HistoryDayGridView(grid: grid, link: link, focusedSpan: nil,
-                                          onPickDay: { _ in }, onPickMonth: { _ in }, calendar: calendar)
+            let view = HistoryDayGridView(grid: grid, link: link, navigation: MainWindowModel(),
+                                          rootLevel: top.rootLevel, calendar: calendar)
             link.outlinedDays = []
             return hosted(view, size: CGSize(width: 900, height: 600)) { _ in
                 var problems: [String] = []
@@ -63,6 +123,97 @@ enum HistoryGridPerformanceChecks: CheckSuite {
                        && work["grid.measure", default: 0] > 0, "the months never laid out: \(work)", &problems)
                 expect(link.outlinedDays == [today],
                        "opening the grid drew outlines for \(String(describing: link.outlinedDays))", &problems)
+                return problems
+            }
+        }
+    }
+
+    private final class LiveGrid: ObservableObject {
+        @Published var grid: HistoryDayGrid
+        @Published var showing = true
+        init(_ grid: HistoryDayGrid) { self.grid = grid }
+    }
+
+    private struct LiveGridHost: View {
+        @ObservedObject var data: LiveGrid
+        let link: HistoryGridLink
+        let calendar: Calendar
+        let navigation = MainWindowModel()
+
+        var body: some View {
+            if data.showing {
+                HistoryDayGridView(grid: data.grid, link: link, navigation: navigation,
+                                   rootLevel: .week, calendar: calendar)
+            }
+        }
+    }
+
+    private static func firstLiveUpdate() -> [String] {
+        MainActor.assumeIsolated {
+            let calendar = HistoryTreeChecks.calendar
+            let today = HistoryTreeChecks.date(11, 15)
+            let days = [HistoryTreeChecks.row(12, 1, year: 2025, focused: 600, sessions: 1),
+                        HistoryTreeChecks.row(11, 15, focused: 1_200, sessions: 1)]
+            let top = HistoryTreeBuilder.top(days: days, today: today, calendar: calendar)
+            let index = HistoryTreeBuilder.index(days, calendar: calendar)
+            guard let grid = HistoryDayGridBuilder.grid(top: top, byDate: index, calendar: calendar),
+                  grid.blocks.count == 12 else { return ["the fixture did not cover twelve months"] }
+            let data = LiveGrid(grid)
+            let view = LiveGridHost(data: data, link: HistoryGridLink(), calendar: calendar)
+            return hosted(view, size: CGSize(width: 900, height: 600)) { host in
+                guard settledOverview(host) else { return ["the first grid layout did not settle"] }
+                var problems: [String] = []
+                let live = HistoryTreeChecks.row(11, 15, focused: 1_201, sessions: 1)
+                // AppKit may relayout a window while another host starts. Track real month updates on this grid.
+                view.link.changedMonths = []
+                HistoryPerformance.counts.removeAll()
+                data.grid = HistoryDayGridBuilder.patching(grid, live: live, today: today, calendar: calendar)
+                HistoryPerformance.settle(host)
+                let work = HistoryPerformance.counts
+                expect(work["grid.body", default: 0] > 0 && work["grid.month.body", default: 0] <= grid.blocks.count
+                       && view.link.changedMonths == [grid.blocks.last!.id],
+                       "the first live update should change only the current month: \(work)", &problems)
+                expect(work["grid.spotlight.write", default: 0] == 0 && work["grid.ink.raster", default: 0] == 0
+                       && work["grid.button.new", default: 0] == 0,
+                       "the update did work despite unchanged spotlight and shades: \(work)", &problems)
+
+                let changedShade = HistoryTreeChecks.row(11, 15, focused: 7_200, sessions: 1)
+                view.link.changedMonths = []
+                HistoryPerformance.counts.removeAll()
+                data.grid = HistoryDayGridBuilder.patching(grid, live: changedShade, today: today, calendar: calendar)
+                HistoryPerformance.settle(host)
+                let shadeWork = HistoryPerformance.counts
+                expect(shadeWork["grid.ink.raster", default: 0] == 1 && shadeWork["grid.button.new", default: 0] == 0
+                       && view.link.changedMonths == [grid.blocks.last!.id],
+                       "only the month with the new shade should rebuild its ink: \(shadeWork)", &problems)
+                guard let block = data.grid.blocks.last, let cell = block.cells.first(where: \.isToday) else {
+                    return problems + ["the live day disappeared"]
+                }
+                let month = view.link.month(block.id, in: data.grid)
+                let label = HistoryGridWords.spokenDay(cell, calendar: calendar)
+                guard let initial = month.active, let button = initial.subviews.compactMap({ $0 as? NSButton })
+                    .first(where: { $0.accessibilityLabel() == label }) else {
+                    return problems + ["the reused button did not speak the new duration"]
+                }
+                button.highlight(true)
+                data.showing = false
+                HistoryPerformance.settle(host)
+                expect(month.active == nil && month.detached === initial && initial.window == nil,
+                       "opening a day left the grid controls active", &problems)
+                HistoryPerformance.counts.removeAll()
+                data.showing = true
+                HistoryPerformance.settle(host)
+                let reuse = HistoryPerformance.counts
+                expect(month.active === initial && month.detached == nil && button.window === host.window
+                       && button.cell?.isHighlighted == false && reuse["grid.button.new", default: 0] == 0
+                       && reuse["grid.ink.raster", default: 0] == 0,
+                       "the grid lost its controls or kept an old press on return: \(reuse)", &problems)
+                let point = CGPoint(x: button.frame.midX, y: button.frame.midY)
+                initial.updatePointer(at: point)
+                expect(view.link.day == today && initial.view(initial, stringForToolTip: 0, point: point, userData: nil)
+                       == HistoryGridWords.readout(cell, calendar: calendar),
+                       "the returned month did not restore the day's hover text", &problems)
+                initial.updatePointer(at: CGPoint(x: -1, y: point.y))
                 return problems
             }
         }
@@ -117,8 +268,8 @@ enum HistoryGridPerformanceChecks: CheckSuite {
     }
 
     @MainActor
-    private static func settledOverview(_ host: NSView, afterSelection: Bool = false) -> Bool {
-        let keys = ["workspace.body", "tree.body", "overview.body", "grid.body", "scroll.request"]
+    static func settledOverview(_ host: NSView, afterSelection: Bool = false) -> Bool {
+        let keys = ["workspace.body", "tree.body", "overview.body", "grid.body", "scroll.request", "row.body"]
         var previous: [Int] = []
         var quietSince = ProcessInfo.processInfo.systemUptime
         return InstalledAppCatalog.turnRunLoop(until: {
@@ -151,8 +302,8 @@ enum HistoryGridPerformanceChecks: CheckSuite {
         let link = HistoryGridLink()
         link.span = grid.blocks[0].month
         link.day = grid.blocks[0].cells[0].day
-        let view = HistoryDayGridView(grid: grid, link: link, focusedSpan: nil,
-                                      onPickDay: { _ in }, onPickMonth: nil, calendar: calendar)
+        let view = HistoryDayGridView(grid: grid, link: link, navigation: MainWindowModel(),
+                                      rootLevel: .week, calendar: calendar)
         return hosted(view, size: CGSize(width: 800, height: 400)) { host in
             var problems: [String] = []
             expect(HistoryPerformance.counts["grid.body", default: 0] > 0, "the grid never drew", &problems)
@@ -167,6 +318,7 @@ enum HistoryGridPerformanceChecks: CheckSuite {
             HistoryPerformance.settle(host)
             let work = HistoryPerformance.counts
             expect(work["grid.body", default: 0] == 0, "the whole grid redrew on hover: \(work)", &problems)
+            expect(work["grid.ink.raster", default: 0] == 0, "hover rebuilt the month ink: \(work)", &problems)
             let months = work["grid.month.body", default: 0]
             if crossesMonth {
                 expect(months == 2, "a cross-month move should redraw two shaded blocks: \(work)", &problems)

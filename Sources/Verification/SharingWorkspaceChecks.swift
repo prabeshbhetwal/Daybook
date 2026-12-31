@@ -411,6 +411,11 @@ enum SharingWorkspaceChecks: CheckSuite {
                 expect(model.canUndo && model.recoveryIssue == nil && !model.statusIsError,
                        "a new preview must restore the available Undo action", &problems)
                 try Data("unreadable".utf8).write(to: receipt)
+                model.isBusy = true
+                model.lookForPersonalUpdates()
+                expect(model.isBusy && model.exportPreview != nil,
+                       "a second lookup interrupted the pending operation", &problems)
+                model.isBusy = false
                 model.lookForPersonalUpdates()
                 expect(!model.canUndo && model.recoveryIssue != nil && !model.isBusy,
                        "update lookup must hide Undo when recovery is blocked", &problems)

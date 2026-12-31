@@ -29,7 +29,16 @@ struct HistorySearchList: View {
     }
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
+        let calendar = SessionStore.historyCalendar
+        let filter = store.historyFilter
+        let selectedPick = navigation.historySession
+        let focusedSession: HistorySessionPick? = {
+            if case .session(let thread, let day) = navigation.historyFocus {
+                return HistorySessionPick(thread: thread, day: day)
+            }
+            return nil
+        }()
+        return LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(rows) { row in
                 switch row {
                 case .month(let start):
@@ -39,8 +48,13 @@ struct HistorySearchList: View {
                         .padding(.top, Tokens.Space.l)
                         .accessibilityAddTraits(.isHeader)
                 case .day(let day):
+                    let normalizedDay = calendar.startOfDay(for: day.date)
+                    let pickedThread = selectedPick.flatMap { $0.day == normalizedDay ? $0.thread : nil }
+                    let focusedThread = focusedSession.flatMap { $0.day == normalizedDay ? $0.thread : nil }
                     HistorySearchDayRow(store: store, navigation: navigation, day: day, appName: appName,
+                                        filter: filter, pickedThread: pickedThread, focusedThread: focusedThread,
                                         onTakeFocus: onTakeFocus)
+                        .equatable()
                 }
             }
         }
@@ -92,6 +106,7 @@ struct HistorySearchList: View {
         let calendar = SessionStore.historyCalendar
         let listed = Self.days(entries: entries, lens: lens)
         func picks(_ day: HistorySearchDay) -> [HistorySessionPick] {
+            if case .appUse(_, let use) = day, use.sessions.isEmpty { return [] }
             let normalized = calendar.startOfDay(for: day.date)
             return day.items(in: store).compactMap { item in
                 guard case .session(let session, _) = item else { return nil }
@@ -128,8 +143,8 @@ struct HistorySearchList: View {
 
 /// One day of a search's results: which sessions matched, or what the picked
 /// app did there. Its cards are read from the day's story by `items`.
-enum HistorySearchDay {
-    struct AppUse {
+enum HistorySearchDay: Equatable {
+    struct AppUse: Equatable {
         var sessions: [HistoryAppLens.SessionUse] = []
         var outside: [HistoryAppLens.OutsideUse] = []
         var passing: [HistoryAppLens.PassingUse] = []
@@ -173,17 +188,29 @@ enum HistorySearchDay {
 
     /// The day's cards, newest first.
     func items(in store: SessionStore) -> [Item] {
+        items(in: store.storyDayProjection(on: date))
+    }
+
+    /// The day's cards from an already-built projection, reusing one story
+    /// read for items, facts, and session details on displayed result days.
+    func items(in projection: StoryDayProjection) -> [Item] {
         switch self {
         case .matches(let day):
-            return store.journalRows(on: day.date, only: day.threads).map { entry in
+            return HistoryJournalBuilder.rows(projection, only: day.threads).map { entry in
                 switch entry {
                 case .session(let session): return Item.session(session, use: nil)
                 case .rest(let rest): return Item.rest(rest)
                 }
             }
         case .appUse(_, let use):
+            var sessionsByThread: [UUID: DaySession] = [:]
+            for entry in projection.sessions {
+                if case .session(let session) = entry, sessionsByThread[session.threadID] == nil {
+                    sessionsByThread[session.threadID] = session
+                }
+            }
             var items: [Item] = use.sessions.compactMap { use in
-                store.journalSession(thread: use.threadID, on: use.day).map { Item.session($0, use: use) }
+                sessionsByThread[use.threadID].map { Item.session($0, use: use) }
             }
             items += use.outside.map { Item.outside($0) }
             items += use.passing.map { Item.passing($0) }
@@ -193,13 +220,13 @@ enum HistorySearchDay {
 
     /// The line beside the day's name: `28m · 1 session`, or
     /// `3m of Qwen · 1 of 8 sessions used it`.
-    func facts(_ items: [Item], in store: SessionStore, appName: String?) -> String {
+    func facts(_ items: [Item], in store: SessionStore, appName: String?, projection: StoryDayProjection? = nil) -> String {
         guard case .appUse(let date, let use) = self else {
             if case .matches(let day) = self { return HistorySearchList.searchFacts(day) }
             return ""
         }
         let used = items.filter { if case .session = $0 { return true } else { return false } }.count
-        let all = store.storyDayProjection(on: date).sessions
+        let all = (projection ?? store.storyDayProjection(on: date)).sessions
             .filter { if case .session = $0 { return true } else { return false } }.count
         let head = "\(HistorySessionRow.figure(use.figure)) of \(appName ?? "the app")"
         if all == 0 { return head + " · outside sessions" }
@@ -210,19 +237,40 @@ enum HistorySearchDay {
 
 /// A day in the results: its name, which opens it in History, its facts and its
 /// cards on the spine. One view, so the list builds it only when it is reached.
-private struct HistorySearchDayRow: View {
+private struct HistorySearchDayRow: View, Equatable {
+    /// Observed directly so note edits, live updates, and query changes stay exact.
     @ObservedObject var store: SessionStore
-    @ObservedObject var navigation: MainWindowModel
+    /// Not observed: `HistorySearchList` passes only this day's selection/focus.
+    let navigation: MainWindowModel
     let day: HistorySearchDay
     let appName: String?
+    /// Included so different query words matching the same session update excerpts.
+    let filter: HistoryFilter
+    let pickedThread: UUID?
+    let focusedThread: UUID?
     var onTakeFocus: (() -> Void)?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.store === rhs.store
+            && lhs.navigation === rhs.navigation
+            && lhs.day == rhs.day
+            && lhs.appName == rhs.appName
+            && lhs.filter == rhs.filter
+            && lhs.pickedThread == rhs.pickedThread
+            && lhs.focusedThread == rhs.focusedThread
+    }
 
     var body: some View {
         let date = day.date
-        let items = day.items(in: store)
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("search.day.body", store: store)
+        #endif
+        // Read the day's story once and reuse it for items, facts, and session details.
+        let projection = store.storyDayProjection(on: date)
+        let items = day.items(in: projection)
         VStack(alignment: .leading, spacing: 0) {
-            header(date, facts: day.facts(items, in: store, appName: appName))
-            ForEach(items) { item in self.item(item, on: date) }
+            header(date, facts: day.facts(items, in: store, appName: appName, projection: projection))
+            ForEach(items) { item in self.item(item, on: date, projection: projection) }
         }
     }
 
@@ -263,17 +311,16 @@ private struct HistorySearchDayRow: View {
         .padding(.bottom, Tokens.Space.s)
     }
 
-    @ViewBuilder private func item(_ item: HistorySearchDay.Item, on day: Date) -> some View {
+    @ViewBuilder private func item(_ item: HistorySearchDay.Item, on day: Date, projection: StoryDayProjection?) -> some View {
         switch item {
         case .session(let session, let use):
             let normalizedDay = SessionStore.historyCalendar.startOfDay(for: day)
-            let pick = HistorySessionPick(thread: session.threadID, day: normalizedDay)
-            let isPicked = navigation.historySession == pick
-            let isFocused = navigation.historyFocus == .session(thread: session.threadID, day: normalizedDay)
+            let isPicked = pickedThread == session.threadID
+            let isFocused = focusedThread == session.threadID
             HistorySessionRow(session: session, day: normalizedDay,
-                              apps: store.storyDayProjection(on: day).sessionDetails[session.id]?.apps ?? [],
+                              apps: projection?.sessionDetails[session.id]?.apps ?? [],
                               note: use == nil ? store.journalNoteLine(for: session) : nil,
-                              use: use, appName: appName, bundleID: store.historyFilter.appBundleID,
+                              use: use, appName: appName, bundleID: filter.appBundleID,
                               isSelected: isPicked || isFocused,
                               isKeyboardFocused: isFocused,
                               onSelect: {
@@ -281,8 +328,8 @@ private struct HistorySearchDayRow: View {
                                       navigation.navigateHistory(to: navigation.historyOpen.last)
                                   } else {
                                       navigation.selectHistory(session: session.threadID, on: day)
-                                      onTakeFocus?()
                                   }
+                                  onTakeFocus?()
                               },
                               onOpenDay: {
                                   store.clearHistoryFilters()
@@ -291,7 +338,7 @@ private struct HistorySearchDayRow: View {
         case .outside(let use):
             HistorySpineItem(time: Tokens.timeOfDayOnly(use.span.start), dot: .hollow(Tokens.Palette.appUse)) {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
-                    if let bundleID = store.historyFilter.appBundleID {
+                    if let bundleID = filter.appBundleID {
                         AppIcon(bundleID: bundleID, size: 16.zoomed, appName: appName ?? "")
                             .alignmentGuide(.firstTextBaseline) { [lift = 3.zoomed] in $0[.bottom] - lift }
                     }

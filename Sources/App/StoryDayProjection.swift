@@ -192,7 +192,7 @@ extension SessionStore {
     func storyDayProjection(on requestedDate: Date,
                             calendar: Calendar = .current) -> StoryDayProjection {
         #if DAYBOOK_VERIFICATION
-        let measurement = HistoryPerformance.begin("story.projection")
+        let measurement = HistoryPerformance.begin("story.projection", store: self)
         defer { HistoryPerformance.end("story.projection", measurement) }
         #endif
         let day = calendar.startOfDay(for: requestedDate)

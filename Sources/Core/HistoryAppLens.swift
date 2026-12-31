@@ -157,20 +157,31 @@ struct HistoryAppLens: Equatable {
             }
         }
 
-        var outsidePieces: [DateInterval] = []
+        var outside: [OutsideUse] = []
         var usedByDay: [Date: TimeInterval] = [:]
+        var bounds = DayBoundsMemo(calendar: calendar)
         let covered = merged(owned.map(\.span))
         for interval in used {
-            for piece in splitAtMidnight(interval, calendar: calendar) {
-                usedByDay[calendar.startOfDay(for: piece.start), default: 0] += piece.duration
+            forEachDay(of: interval, bounds: &bounds) { day, piece in
+                usedByDay[day, default: 0] += piece.duration
             }
             for piece in split(interval, by: covered).outside {
                 forEachHour(of: piece, calendar: calendar) { hourStart, seconds in
-                    let day = calendar.startOfDay(for: hourStart)
+                    let day = bounds.day(holding: hourStart)?.start ?? calendar.startOfDay(for: hourStart)
                     days[day, default: DayUse(day: day)].outside += seconds
                     hoursOut[calendar.component(.hour, from: hourStart)] += seconds
                 }
-                outsidePieces += splitAtMidnight(piece, calendar: calendar)
+                // Merging and clipping preserve order, so each sitting can be joined as it arrives.
+                forEachDay(of: piece, bounds: &bounds) { day, part in
+                    if let last = outside.last, last.day == day,
+                       part.start.timeIntervalSince(last.span.end) <= AppUsageConstants.sessionGap {
+                        outside[outside.count - 1] = OutsideUse(day: day,
+                            span: DateInterval(start: last.span.start, end: part.end),
+                            seconds: last.seconds + part.duration)
+                    } else {
+                        outside.append(OutsideUse(day: day, span: part, seconds: part.duration))
+                    }
+                }
             }
         }
 
@@ -199,7 +210,7 @@ struct HistoryAppLens: Equatable {
 
         return HistoryAppLens(bundleID: bundleID, sessions: uses,
                               passing: passing.values.sorted { $0.day > $1.day },
-                              outside: sittings(outsidePieces, calendar: calendar),
+                              outside: outside.reversed(),
                               days: days.values.sorted { $0.day < $1.day }, usedByDay: usedByDay,
                               inSessionByType: byType,
                               hoursInSession: hoursIn, hoursOutside: hoursOut,
@@ -250,40 +261,20 @@ struct HistoryAppLens: Equatable {
         return (inside, outside)
     }
 
-    /// Outside pieces joined into sittings: a gap shorter than the app-use
-    /// session gap keeps one sitting, and a sitting never crosses midnight.
-    private static func sittings(_ pieces: [DateInterval], calendar: Calendar) -> [OutsideUse] {
-        var result: [OutsideUse] = []
-        for piece in pieces.sorted(by: { $0.start < $1.start }) {
-            let day = calendar.startOfDay(for: piece.start)
-            if let last = result.last, last.day == day,
-               piece.start.timeIntervalSince(last.span.end) <= AppUsageConstants.sessionGap {
-                result[result.count - 1] = OutsideUse(day: day,
-                                                      span: DateInterval(start: last.span.start,
-                                                                         end: max(last.span.end, piece.end)),
-                                                      seconds: last.seconds + piece.duration)
-            } else {
-                result.append(OutsideUse(day: day, span: piece, seconds: piece.duration))
-            }
-        }
-        return result.reversed()
-    }
-
-    private static func splitAtMidnight(_ piece: DateInterval, calendar: Calendar) -> [DateInterval] {
-        var result: [DateInterval] = []
+    private static func forEachDay(of piece: DateInterval, bounds: inout DayBoundsMemo,
+                                   _ body: (Date, DateInterval) -> Void) {
         var cursor = piece.start
         var steps = 0
         while cursor < piece.end, steps < HistoryStats.maximumCalendarDaysPerRecord {
             steps += 1
             // The day's real end: where a clock skips midnight, start of day
             // plus one day lands an hour past it.
-            let next = calendar.dateInterval(of: .day, for: cursor)?.end
-            let end = min(next.flatMap { $0 > cursor ? $0 : nil } ?? piece.end, piece.end)
+            let day = bounds.day(holding: cursor)
+            let end = min(day.flatMap { $0.end > cursor ? $0.end : nil } ?? piece.end, piece.end)
             guard end > cursor else { break }
-            result.append(DateInterval(start: cursor, end: end))
+            body(day?.start ?? bounds.calendar.startOfDay(for: cursor), DateInterval(start: cursor, end: end))
             cursor = end
         }
-        return result
     }
 
     private static func forEachHour(of piece: DateInterval, calendar: Calendar,
