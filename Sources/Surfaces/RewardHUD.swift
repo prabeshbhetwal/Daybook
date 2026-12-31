@@ -486,7 +486,8 @@ final class RewardHUD {
         maxDurationWorkItem?.cancel()
         maxDurationWorkItem = nil
         FloatingHUDStack.shared.unregister(panel)
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        // A sleeping display may never finish an AppKit fade.
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || CGDisplayIsAsleep(CGMainDisplayID()) != 0 {
             panel.alphaValue = 0
             panel.orderOut(nil)
             return
