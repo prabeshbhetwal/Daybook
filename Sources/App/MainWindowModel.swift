@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import Combine
+import Observation
 
 enum AppTab: String, CaseIterable, Identifiable {
     case focus
@@ -173,7 +174,7 @@ struct HistorySessionPick: Hashable {
 
 /// The window's route. `AppTab` is only the vocabulary callers use to ask for
 /// a place; what is showing is `workspace`, `sheet` and the session strip.
-@MainActor final class MainWindowModel: ObservableObject {
+@MainActor final class MainWindowModel: ObservableObject, Observable {
     @Published private(set) var workspace: MainReadingWorkspace = .story
     @Published private(set) var historyPage: HistoryPage = .timeline
     @Published private(set) var agentHistoryScope: AgentHistoryScope = .today
@@ -182,11 +183,37 @@ struct HistorySessionPick: Hashable {
     @Published private(set) var historyScrollRequest = 0
     /// The rows open in History, root first. One row per level; opening a
     /// sibling folds the row that was open there.
-    @Published private(set) var historyOpen: [HistoryPlace] = []
+    @Published private(set) var historyOpen: [HistoryPlace] = [] {
+        willSet { historySelectionObservation.willSet(self, keyPath: \.historySelection) }
+        didSet { historySelectionObservation.didSet(self, keyPath: \.historySelection) }
+    }
     /// The session the rail describes, under an open day.
-    @Published private(set) var historySession: HistorySessionPick?
+    @Published private(set) var historySession: HistorySessionPick? {
+        willSet { historySelectionObservation.willSet(self, keyPath: \.historySelection) }
+        didSet { historySelectionObservation.didSet(self, keyPath: \.historySelection) }
+    }
+
+    private let historySelectionObservation = ObservationRegistrar()
+
+    /// The rail tracks only the published path and session.
+    var historySelection: (open: [HistoryPlace], session: HistorySessionPick?) {
+        historySelectionObservation.access(self, keyPath: \.historySelection)
+        return (historyOpen, historySession)
+    }
+
     /// The row the keyboard stands on.
     @Published private(set) var historyFocus: HistoryFocus?
+
+    /// Published supplies its current value synchronously. Reading historyFocus
+    /// directly in a row initializer subscribes its parent to every key press.
+    var historyFocusedRowSnapshot: HistoryPlace? {
+        var current: HistoryPlace?
+        _ = $historyFocus.first().sink { focus in
+            if case .row(let place) = focus { current = place }
+        }
+        return current
+    }
+
     /// The row to bring into view when `historyScrollRequest` bumps.
     @Published private(set) var historyScrollTarget: String?
     /// The filter active when `historyScrollRequest` was issued. Not published:

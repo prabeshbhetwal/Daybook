@@ -46,7 +46,7 @@ enum HistoryRailScope: Equatable {
 /// nothing from any other time frame.
 struct HistoryJournalRail: View {
     @ObservedObject var store: SessionStore
-    @ObservedObject var navigation: MainWindowModel
+    let navigation: MainWindowModel
     @ObservedObject var settings: SettingsModel
     @Environment(\.focusInterfaceDensity) private var density
 
@@ -91,11 +91,12 @@ struct HistoryJournalRail: View {
     }
 
     private var scope: HistoryRailScope {
+        let selection = navigation.historySelection
         var session: DaySession?
-        if let pick = navigation.historySession, store.historyShowsSession(pick) {
+        if let pick = selection.session, store.historyShowsSession(pick) {
             session = store.journalSession(thread: pick.thread, on: pick.day)
         }
-        return HistoryRailScope.resolve(open: navigation.historyOpen, session: session, pick: navigation.historySession)
+        return HistoryRailScope.resolve(open: selection.open, session: session, pick: selection.session)
     }
 }
 
@@ -123,7 +124,7 @@ struct HistoryRailHeading: View {
 /// year or the record, its best month; for a month or week, its best day.
 struct HistoryPeriodRail: View {
     @ObservedObject var store: SessionStore
-    @ObservedObject var navigation: MainWindowModel
+    let navigation: MainWindowModel
     /// nil: the top period.
     let place: HistoryPlace?
     @State private var loadedFacts: (selection: Selection, key: InsightReadingKey, value: InsightRangeFacts)?
@@ -173,7 +174,7 @@ struct HistoryPeriodRail: View {
 
     var body: some View {
         #if DAYBOOK_VERIFICATION
-        let _ = HistoryPerformance.count("periodRail.body")
+        let _ = HistoryPerformance.count("periodRail.body", store: store)
         #endif
         let calendar = store.periodCalendar
         let top = store.historyTop()
@@ -414,7 +415,7 @@ struct HistoryPeriodRail: View {
 /// its apps, its note in full, and the way into its day.
 struct HistorySessionRail: View {
     @ObservedObject var store: SessionStore
-    @ObservedObject var navigation: MainWindowModel
+    let navigation: MainWindowModel
     let session: DaySession
     let day: Date
     let apps: [AppRank]
@@ -425,7 +426,7 @@ struct HistorySessionRail: View {
 
     var body: some View {
         #if DAYBOOK_VERIFICATION
-        let _ = HistoryPerformance.count("sessionRail.body")
+        let _ = HistoryPerformance.count("sessionRail.body", store: store)
         #endif
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
             if store.historyFilter.isActive {

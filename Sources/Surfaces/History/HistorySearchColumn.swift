@@ -117,7 +117,7 @@ enum HistorySearchText {
 /// with its use outside sessions listed where it fell.
 struct HistorySearchColumn: View {
     @ObservedObject var store: SessionStore
-    @ObservedObject var navigation: MainWindowModel
+    let navigation: MainWindowModel
     let entries: [JournalEntry]
     let lens: HistoryAppLens?
     var onTakeFocus: (() -> Void)? = nil

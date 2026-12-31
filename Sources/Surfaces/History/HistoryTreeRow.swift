@@ -6,31 +6,26 @@ struct HistoryTreeRow: View, Equatable {
     /// scroll requests, and path edits leave closed rows and open days alone.
     struct RowNavigation: Equatable {
         let isOpen: Bool
-        let isFocused: Bool
         let isDeepestOpen: Bool
         let pickedThread: UUID?
         /// Populated only for open container rows (non-day).
         let openPath: [HistoryPlace]
-        let focus: HistoryFocus?
         let pickedSession: HistorySessionPick?
 
         static func forRow(
             place: HistoryPlace,
             depth: Int,
             openPath: [HistoryPlace],
-            focus: HistoryFocus?,
             pickedSession: HistorySessionPick?
         ) -> RowNavigation {
             let isOpen = openPath.indices.contains(depth) && openPath[depth] == place
             let isContainer = isOpen && place.level != .day
             return RowNavigation(
                 isOpen: isOpen,
-                isFocused: focus == .row(place),
                 isDeepestOpen: isOpen && openPath.count == depth + 1,
                 pickedThread: isOpen && place.level == .day
                     ? pickedSession.flatMap { $0.day == place.start ? $0.thread : nil } : nil,
                 openPath: isContainer ? openPath : [],
-                focus: isContainer ? focus : nil,
                 pickedSession: isContainer ? pickedSession : nil
             )
         }
@@ -39,7 +34,7 @@ struct HistoryTreeRow: View, Equatable {
     /// Observed directly so all store-driven updates (live ticks, beats,
     /// settings, notes, agents, edits/Undo, midnight) stay exact.
     @ObservedObject var store: SessionStore
-    /// Not observed: `HistoryTree` supplies narrowed `RowNavigation` values.
+    /// The tree passes the open path. The publisher below supplies focus per row.
     let navigation: MainWindowModel
     let row: HistoryRow
     let depth: Int
@@ -52,6 +47,7 @@ struct HistoryTreeRow: View, Equatable {
     /// The span this row put on the link, so it releases that one even if the
     /// row's own span has grown since (the period holding today, at a refresh).
     @State private var pointedSpan: DateInterval?
+    @State private var isFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static var indent: CGFloat { Tokens.Space.l }
@@ -72,11 +68,11 @@ struct HistoryTreeRow: View, Equatable {
         self.depth = depth
         self.link = link
         self.facts = facts
+        _isFocused = State(initialValue: navigation.historyFocusedRowSnapshot == row.place)
         self.nav = nav ?? RowNavigation.forRow(
             place: row.place,
             depth: depth,
             openPath: navigation.historyOpen,
-            focus: navigation.historyFocus,
             pickedSession: navigation.historySession
         )
     }
@@ -97,6 +93,7 @@ struct HistoryTreeRow: View, Equatable {
     var body: some View {
         let active = nav
         #if DAYBOOK_VERIFICATION
+        let _ = link.recordFocus?(row.place, isFocused)
         let _ = HistoryPerformance.count("row.body", store: store)
         let _ = HistoryPerformance.count(active.isOpen ? "row.open.body" : "row.closed.body", store: store)
         #endif
@@ -124,6 +121,11 @@ struct HistoryTreeRow: View, Equatable {
                     pointedSpan = row.place.span
                     link.span = row.place.span
                 } else { releaseLink() }
+            }
+            // Only the old and new highlights change when the selection moves.
+            .onReceive(navigation.$historyFocus) { focus in
+                let next = focus == .row(row.place)
+                if isFocused != next { isFocused = next }
             }
             .onDisappear(perform: releaseLink)
             if active.isOpen {
@@ -164,10 +166,10 @@ struct HistoryTreeRow: View, Equatable {
                 if isPeriod {
                     HistoryPeriodRow(store: store, row: row, facts: facts,
                                      isCurrent: row.place.span.holds(store.historyTop().today),
-                                     isOpen: active.isOpen, isFocused: active.isFocused)
+                                     isOpen: active.isOpen, isFocused: isFocused)
                 } else {
                     plainHeader(titleText: titleText, factsText: showsFacts ? factsText : nil, entries: entries,
-                                isOpen: active.isOpen, isFocused: active.isFocused)
+                                isOpen: active.isOpen, isFocused: isFocused)
                 }
             }
             .buttonStyle(StoryPressStyle(hovers: Self.buttonTints(isEmpty: !canToggle, isPeriod: isPeriod),
@@ -177,7 +179,7 @@ struct HistoryTreeRow: View, Equatable {
             // as well took the button's press with them.
             .accessibilityLabel(HistoryRowText.spoken(row, today: today, isOpen: active.isOpen, depth: depth,
                                                       calendar: SessionStore.historyCalendar, facts: facts))
-            .accessibilityAddTraits(active.isFocused ? .isSelected : [])
+            .accessibilityAddTraits(isFocused ? .isSelected : [])
             .accessibilityHint(canToggle ? HistoryTree.keyboardHint : "")
             // The header's own click, for a reader who looks for it in a menu.
             .contextMenu {
@@ -308,7 +310,6 @@ struct HistoryTreeRow: View, Equatable {
                         place: child.place,
                         depth: depth + 1,
                         openPath: active.openPath,
-                        focus: active.focus,
                         pickedSession: active.pickedSession
                     )
                     HistoryTreeRow(store: store, navigation: navigation, row: child, depth: depth + 1, link: link,

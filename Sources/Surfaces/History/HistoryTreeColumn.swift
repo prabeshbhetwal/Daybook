@@ -6,7 +6,8 @@ import AppKit
 /// that matched, each open to its matching sessions.
 struct HistoryTree: View {
     @ObservedObject var store: SessionStore
-    @ObservedObject var navigation: MainWindowModel
+    let navigation: MainWindowModel
+    @State private var findRequest: Int
     @Environment(\.focusInterfaceDensity) private var density
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Rows are buttons, and a clicked button never takes focus on macOS,
@@ -28,10 +29,9 @@ struct HistoryTree: View {
         self.store = store
         self.navigation = navigation
         self.scrolls = scrolls
+        _findRequest = State(initialValue: navigation.historySearchFocusRequest)
         let initialLink = HistoryGridLink()
-        if case .row(let place) = navigation.historyFocus {
-            initialLink.focusedSpan = place.span
-        }
+        initialLink.focusedSpan = navigation.historyFocusedRowSnapshot?.span
         _link = State(initialValue: initialLink)
     }
 
@@ -83,11 +83,12 @@ struct HistoryTree: View {
             VStack(alignment: .leading, spacing: Tokens.Space.s) {
                 // The count is in the field; the headline below adds it up.
                 HistoryFindBar(store: store,
-                               focusRequest: navigation.historySearchFocusRequest,
+                               focusRequest: findRequest,
                                hasPendingFocus: navigation.hasPendingHistorySearchFocus,
                                onConsumeFocusRequest: { navigation.consumeHistorySearchFocus() },
                                matchCount: searched.map { Self.fieldCount($0, lens: lens) },
                                rescue: navigation.searchRescue)
+                    .onReceive(navigation.$historySearchFocusRequest) { findRequest = $0 }
                     .coachAnchor(.search)
                 // A search replaces the tree, so there is no path to show; and
                 // with nothing open the path is only the headline's own name.
@@ -107,15 +108,10 @@ struct HistoryTree: View {
             Divider()
             ScrollViewReader { proxy in
                 pane { content(searched: searched, lens: lens, insets: insets) }
-                    // A zero-size focus target can leave arrow keys in the search field.
                     .overlay(alignment: .topLeading) {
-                        Color.clear
-                            .frame(width: 1, height: 1)
-                            .focusable()
-                            .focusEffectDisabled()
-                            .allowsHitTesting(false)
-                            .focused($treeFocused)
-                            .accessibilityHidden(true)
+                        HistoryTreeKeyboardTarget(navigation: navigation, link: link, focused: $treeFocused) {
+                            performRequestedScroll(using: proxy)
+                        }
                     }
                     .onMoveCommand { direction in
                         handleMove(direction, searched: searched, lens: lens)
@@ -126,46 +122,6 @@ struct HistoryTree: View {
                     .onExitCommand {
                         handleEscape(searched: searched)
                     }
-                    .onChange(of: navigation.historyScrollRequest) {
-                        #if DAYBOOK_VERIFICATION
-                        HistoryPerformance.count("scroll.request")
-                        #endif
-                        guard let target = navigation.historyScrollTarget else { return }
-                        let ticket = ScrollTicket(
-                            generation: scrollLifecycle.generation,
-                            request: navigation.historyScrollRequest,
-                            target: target,
-                            filter: navigation.historyScrollFilter,
-                            session: target.hasPrefix("session-") ? navigation.historySession : nil
-                        )
-                        let isValid = {
-                            ticket.isCurrent(generation: scrollLifecycle.generation,
-                                             navigation: navigation,
-                                             store: store)
-                        }
-                        guard isValid() else { return }
-                        if ticket.takesKeyboardFocus && !treeFocused { treeFocused = true }
-                        // A frame later, once the rows that opened or folded are
-                        // laid out: measured against the old layout, a scroll after
-                        // a long day folded stopped where the day had been, below
-                        // the end of the list, and the column showed blank.
-                        // No animation: it follows the arrow keys, like a file browser.
-                        DispatchQueue.main.async {
-                            guard isValid() else { return }
-                            if ticket.filter.isActive, let session = ticket.session {
-                                // A result's day is built only near the view: bring the
-                                // day there first, then the session's card inside it.
-                                proxy.scrollTo(JournalEntry.dayID(session.day))
-                                proxy.scrollTo(ticket.target, anchor: .center)
-                                DispatchQueue.main.async {
-                                    guard isValid() else { return }
-                                    proxy.scrollTo(ticket.target, anchor: .center)
-                                }
-                            } else {
-                                proxy.scrollTo(ticket.target, anchor: ticket.target.hasPrefix("session-") ? .center : .top)
-                            }
-                        }
-                    }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -173,17 +129,51 @@ struct HistoryTree: View {
         .announcesChanges(to: summary.map(DurationText.spoken(in:)))
         .onAppear { navigation.prepareHistory() }
         .onDisappear { scrollLifecycle.generation &+= 1 }
-        // Keyboard movement changes the spotlight. Keep the navigation
-        // subscription here so the month buttons survive a focus or scroll.
-        .onChange(of: navigation.historyFocus, initial: true) { _, focus in
-            let next: DateInterval?
-            if case .row(let place) = focus { next = place.span } else { next = nil }
-            if link.focusedSpan != next { link.focusedSpan = next }
-        }
         // Midnight re-clips the rows holding today, and a longer record can
         // step the top up: the open path is re-read as the rows now drawn.
         .onChange(of: store.historyTop()) { navigation.reconcileHistory() }
         .storyRenderEvidence(isEmptyArchive ? .historyEmpty : .historyTree)
+    }
+
+    private func performRequestedScroll(using proxy: ScrollViewProxy) {
+        #if DAYBOOK_VERIFICATION
+        HistoryPerformance.count("scroll.request")
+        #endif
+        guard let target = navigation.historyScrollTarget else { return }
+        let ticket = ScrollTicket(
+            generation: scrollLifecycle.generation,
+            request: navigation.historyScrollRequest,
+            target: target,
+            filter: navigation.historyScrollFilter,
+            session: target.hasPrefix("session-") ? navigation.historySession : nil
+        )
+        let isValid = {
+            ticket.isCurrent(generation: scrollLifecycle.generation,
+                             navigation: navigation,
+                             store: store)
+        }
+        guard isValid() else { return }
+        if ticket.takesKeyboardFocus && !treeFocused { treeFocused = true }
+        // A frame later, once the rows that opened or folded are
+        // laid out: measured against the old layout, a scroll after
+        // a long day folded stopped where the day had been, below
+        // the end of the list, and the column showed blank.
+        // No animation: it follows the arrow keys, like a file browser.
+        DispatchQueue.main.async {
+            guard isValid() else { return }
+            if ticket.filter.isActive, let session = ticket.session {
+                // A result's day is built only near the view: bring the
+                // day there first, then the session's card inside it.
+                proxy.scrollTo(JournalEntry.dayID(session.day))
+                proxy.scrollTo(ticket.target, anchor: .center)
+                DispatchQueue.main.async {
+                    guard isValid() else { return }
+                    proxy.scrollTo(ticket.target, anchor: .center)
+                }
+            } else {
+                proxy.scrollTo(ticket.target, anchor: ticket.target.hasPrefix("session-") ? .center : .top)
+            }
+        }
     }
 
     @ViewBuilder private func pane<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
@@ -225,7 +215,7 @@ struct HistoryTree: View {
                                             onTakeFocus: { treeFocused = true })
                     } else {
                         // The open day has its own headline and a path back to All History.
-                        if navigation.historyOpen.last?.level != .day {
+                        if navigation.historySelection.open.last?.level != .day {
                             headline
                             #if DAYBOOK_VERIFICATION
                             if HistoryPerformance.omission != .grid {
@@ -256,12 +246,13 @@ struct HistoryTree: View {
     }
 
     private var crumbs: [HistoryCrumb] {
-        let session = navigation.historySession.flatMap { pick in
+        let selection = navigation.historySelection
+        let session = selection.session.flatMap { pick in
             store.journalSession(thread: pick.thread, on: pick.day).map {
                 (thread: pick.thread, day: pick.day, title: $0.workType.sessionTitle(named: $0.name))
             }
         }
-        return HistoryPath.crumbs(top: store.historyTop(), open: navigation.historyOpen, session: session,
+        return HistoryPath.crumbs(top: store.historyTop(), open: selection.open, session: session,
                                   today: store.now(), calendar: SessionStore.historyCalendar)
     }
 
@@ -284,17 +275,14 @@ struct HistoryTree: View {
     private var tree: some View {
         // One pass over the root rows, not one per row at every redraw.
         let facts = store.historyRowFacts()
-        let openPath = navigation.historyOpen
-        let focus = navigation.historyFocus
-        let pickedSession = navigation.historySession
+        let selection = navigation.historySelection
         return LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(store.historyRows(under: nil)) { row in
                 let nav = HistoryTreeRow.RowNavigation.forRow(
                     place: row.place,
                     depth: 0,
-                    openPath: openPath,
-                    focus: focus,
-                    pickedSession: pickedSession
+                    openPath: selection.open,
+                    pickedSession: selection.session
                 )
                 HistoryTreeRow(store: store, navigation: navigation, row: row, depth: 0, link: link,
                                facts: facts[row.id] ?? .none, nav: nav)
@@ -462,5 +450,30 @@ struct HistoryTree: View {
             .accessibilityHint("Returns to Today, with the cursor in the activity field")
         }
         .frame(maxWidth: 520.zoomed, alignment: .leading)
+    }
+}
+
+/// A scroll request or a focus change should leave the list contents alone.
+private struct HistoryTreeKeyboardTarget: View {
+    @ObservedObject var navigation: MainWindowModel
+    let link: HistoryGridLink
+    let focused: FocusState<Bool>.Binding
+    let onScroll: () -> Void
+
+    var body: some View {
+        // A zero-size focus target can leave arrow keys in the search field.
+        Color.clear
+            .frame(width: 1, height: 1)
+            .focusable()
+            .focusEffectDisabled()
+            .allowsHitTesting(false)
+            .focused(focused)
+            .accessibilityHidden(true)
+            .onChange(of: navigation.historyScrollRequest, onScroll)
+            .onChange(of: navigation.historyFocus, initial: true) { _, focus in
+                let next: DateInterval?
+                if case .row(let place) = focus { next = place.span } else { next = nil }
+                if link.focusedSpan != next { link.focusedSpan = next }
+            }
     }
 }

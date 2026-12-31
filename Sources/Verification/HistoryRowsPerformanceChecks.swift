@@ -232,9 +232,12 @@ enum HistoryRowsPerformanceChecks: CheckSuite {
                 navigation.revealHistory(target: roots[0].id, focus: .row(roots[0].place))
 
                 withPerformanceCounts(for: store) {
-                    let view = HistoryTree(store: store, navigation: navigation)
+                    let settings = SettingsModel(store: fixture.engine.store, isTrackingEnabled: true,
+                                                 onChange: {}, onTrackingChanged: { _ in },
+                                                 dataDirectory: fixture.directories[0], backupRoot: fixture.directories[0])
+                    let view = HistoryPages(store: store, navigation: navigation, settings: settings)
                     // Tall enough that all closed roots are fully visible from initial mount.
-                    withOffscreenHost(view, size: CGSize(width: 1_000, height: 1_600)) { host in
+                    withOffscreenHost(view, size: CGSize(width: 1_400, height: 1_600)) { host in
                         guard let link = HistoryPerformance.hoverLink else {
                             problems.append("HistoryTree did not attach a HistoryGridLink to the mounted grid")
                             return
@@ -251,6 +254,9 @@ enum HistoryRowsPerformanceChecks: CheckSuite {
                             return
                         }
 
+                        var highlights: [HistoryPlace: Bool] = [:]
+                        link.recordFocus = { highlights[$0] = $1 }
+                        defer { link.recordFocus = nil }
                         HistoryPerformance.counts.removeAll()
                         navigation.revealHistory(target: roots[1].id, focus: .row(roots[1].place))
                         HistoryPerformance.settle(host)
@@ -258,10 +264,13 @@ enum HistoryRowsPerformanceChecks: CheckSuite {
                         expect(forward == 2,
                                "moving focus between two visible closed roots drew \(forward) closed rows (expected 2 of \(roots.count))",
                                &problems)
+                        expect(highlights == [roots[0].place: false, roots[1].place: true],
+                               "unexpected highlight updates moving forward", &problems)
                         expect(navigation.historyFocus == .row(roots[1].place)
                                && link.focusedSpan == roots[1].place.span,
                                "forward focus transition did not update navigation and grid link", &problems)
 
+                        highlights.removeAll()
                         HistoryPerformance.counts.removeAll()
                         navigation.revealHistory(target: roots[0].id, focus: .row(roots[0].place))
                         HistoryPerformance.settle(host)
@@ -269,9 +278,21 @@ enum HistoryRowsPerformanceChecks: CheckSuite {
                         expect(backward == 2,
                                "moving focus back drew \(backward) closed rows (expected 2 of \(roots.count))",
                                &problems)
+                        expect(highlights == [roots[1].place: false, roots[0].place: true],
+                               "unexpected highlight updates moving back", &problems)
                         expect(navigation.historyFocus == .row(roots[0].place)
                                && link.focusedSpan == roots[0].place.span,
                                "backward focus transition did not update navigation and grid link", &problems)
+
+                        store.setHistoryQuery("Parser")
+                        HistoryPerformance.settle(host)
+                        var firstHighlight: Bool?
+                        link.recordFocus = { place, focused in
+                            if place == roots[0].place, firstHighlight == nil { firstHighlight = focused }
+                        }
+                        store.clearHistoryFilters()
+                        HistoryPerformance.settle(host)
+                        expect(firstHighlight == true, "the saved row lost its first highlight on return", &problems)
                     }
                 }
             }
@@ -306,7 +327,7 @@ enum HistoryRowsPerformanceChecks: CheckSuite {
                                              onChange: {}, onTrackingChanged: { _ in },
                                              dataDirectory: fixture.directories[0], backupRoot: fixture.directories[0])
                 withPerformanceCounts(for: store) {
-                    let view = HistoryWorkspace(store: store, navigation: navigation, settings: settings)
+                    let view = HistoryPages(store: store, navigation: navigation, settings: settings)
                     withOffscreenHost(view, size: CGSize(width: 1_200, height: 1_600), takesKeyFocus: true) { host in
                         guard let window = host.window else {
                             problems.append("the History workspace has no keyboard host")
@@ -333,9 +354,11 @@ enum HistoryRowsPerformanceChecks: CheckSuite {
                                        && navigation.historySession == nil,
                                        "key \(key) changed the open day or missed its expected focus", &problems)
                                 let projections = HistoryPerformance.counts["story.projection", default: 0]
-                                let railBodies = HistoryPerformance.counts["story.rail.body", default: 0]
-                                expect(projections == 0 && railBodies == 0,
-                                       "key \(key) triggered \(projections) Story projections and \(railBodies) day rail renders",
+                                let journalRailBodies = HistoryPerformance.counts["rail.body", default: 0]
+                                let dayRailBodies = HistoryPerformance.counts["story.rail.body", default: 0]
+                                expect(projections == 0 && journalRailBodies == 0 && dayRailBodies == 0,
+                                       "key \(key) triggered \(projections) Story projections, "
+                                       + "\(journalRailBodies) journal rail renders and \(dayRailBodies) day rail renders",
                                        &problems)
                             }
                         }
@@ -351,6 +374,55 @@ enum HistoryRowsPerformanceChecks: CheckSuite {
                                && HistoryPerformance.counts["story.rail.body", default: 0] > 0
                                && navigation.historyOpen == open && navigation.historyFocus == .row(place),
                                "the open Story or rail missed the session edit, or navigation changed", &problems)
+
+                        HistoryPerformance.counts.removeAll()
+                        expect(store.undoLastCorrection(), "could not undo the open-day correction", &problems)
+                        HistoryPerformance.settle(host)
+                        expect(HistoryPerformance.openDayEntries == before
+                               && HistoryPerformance.counts["story.rail.body", default: 0] > 0,
+                               "Undo left the Story or rail showing a stale category", &problems)
+
+                        HistoryPerformance.counts.removeAll()
+                        let pick = HistorySessionPick(thread: record.threadID, day: day)
+                        navigation.selectHistory(session: pick.thread, on: pick.day)
+                        HistoryPerformance.settle(host)
+                        expect(navigation.historyOpen == open && navigation.historySession == pick
+                               && HistoryPerformance.counts["sessionRail.body", default: 0] > 0,
+                               "selecting a session on the open day did not mount its rail", &problems)
+
+                        HistoryPerformance.counts.removeAll()
+                        navigation.navigateHistory(to: place)
+                        HistoryPerformance.settle(host)
+                        expect(navigation.historyOpen == open && navigation.historySession == nil
+                               && HistoryPerformance.counts["story.rail.body", default: 0] > 0,
+                               "clearing the session on the open day did not restore the day rail", &problems)
+
+                        navigation.navigateHistory(to: parent)
+                        HistoryPerformance.settle(host)
+                        expect(HistoryPerformance.counts["periodRail.body", default: 0] > 0,
+                               "folding the day did not show the period summary", &problems)
+                        HistoryPerformance.counts.removeAll()
+                        navigation.openHistory(day: day)
+                        HistoryPerformance.settle(host)
+                        expect(HistoryPerformance.counts["story.rail.body", default: 0] > 0,
+                               "reopening the day did not restore its summary", &problems)
+
+                        navigation.findInHistory()
+                        HistoryPerformance.settle(host)
+                        expect(!navigation.hasPendingHistorySearchFocus,
+                               "the mounted tree missed the Find command", &problems)
+                        store.setHistoryQuery("Open day")
+                        HistoryPerformance.settle(host)
+                        HistoryPerformance.counts.removeAll()
+                        navigation.selectHistory(session: pick.thread, on: day)
+                        HistoryPerformance.settle(host)
+                        expect(HistoryPerformance.counts["sessionRail.body", default: 0] > 0,
+                               "the selected search result did not show its session", &problems)
+                        HistoryPerformance.counts.removeAll()
+                        navigation.navigateHistory(to: place)
+                        HistoryPerformance.settle(host)
+                        expect(store.historyFilter.isActive && HistoryPerformance.counts["searchRail.body", default: 0] > 0,
+                               "clearing the picked result did not restore the search summary", &problems)
                     }
                 }
             }
