@@ -225,27 +225,77 @@ struct InsightSurface: Equatable {
     }
 }
 
+struct InsightMonthStamp: Equatable {
+    let minute: Int
+    let calendar: Calendar
+
+    init(at moment: Date, calendar: Calendar) {
+        minute = Int((moment.timeIntervalSinceReferenceDate / 60).rounded(.down))
+        self.calendar = calendar
+    }
+}
+
 extension SessionStore {
     func setInsightsVisible(_ visible: Bool) {
-        insightsVisible = visible
-        if visible && insightsRefreshPending { refreshInsights() }
+        fullInsightsVisible = visible
+        if visible { refreshInsightsOnAppearance() }
     }
 
-    func refreshInsights() {
+    func setHistoryMonthInsightsVisible(_ visible: Bool, claim: UUID) {
+        if visible {
+            historyMonthInsightClaims.insert(claim)
+            refreshInsightsOnAppearance()
+        } else {
+            historyMonthInsightClaims.remove(claim)
+        }
+    }
+
+    private func refreshInsightsOnAppearance() {
+        let stamp = currentInsightMonthStamp
+        if insightsRefreshPending || insightMonthStamp != stamp || (fullInsightsVisible && insightWeekStamp != stamp) {
+            refreshVisibleInsights()
+        }
+    }
+
+    var currentInsightMonthStamp: InsightMonthStamp {
+        InsightMonthStamp(at: now(), calendar: periodCalendar)
+    }
+
+    func historyMonthSurface(for stamp: InsightMonthStamp) -> InsightSurface? {
+        guard !insightsRefreshPending, insightMonthStamp == stamp else { return nil }
+        return insightSurface(for: .month)
+    }
+
+    @MainActor
+    func showHistoryMonthInsights(claim: UUID) async {
+        guard await Self.nextHistoryRailTurn() else { return }
+        setHistoryMonthInsightsVisible(true, claim: claim)
+    }
+
+    func refreshVisibleInsights() {
+        refreshInsights(onlyMonth: !fullInsightsVisible)
+    }
+
+    func refreshInsights(onlyMonth: Bool = false) {
         #if DAYBOOK_VERIFICATION
         let measurement = HistoryPerformance.begin("scope.insights")
         defer { HistoryPerformance.end("scope.insights", measurement) }
         #endif
+        let calendar = periodCalendar
+        let moment = now()
+        let stamp = InsightMonthStamp(at: moment, calendar: calendar)
+        insightMonthStamp = stamp
+        insightWeekStamp = onlyMonth ? nil : stamp
         guard let usage else {
-            insightDaySurface = .empty(range: .day)
-            insightWeekSurface = .empty(range: .week)
+            if !onlyMonth {
+                insightDaySurface = .empty(range: .day)
+                insightWeekSurface = .empty(range: .week)
+            }
             insightMonthSurface = .empty(range: .month)
             insightsRefreshPending = false
             return
         }
         insightsComputeCount &+= 1
-        let calendar = periodCalendar
-        let moment = now()
         let snapshot = effectiveUsageSnapshot ?? AppUsageSnapshot(archive: usage)
         let goal = DailyGoal(
             archive: engine.archive,
@@ -265,9 +315,11 @@ extension SessionStore {
         let periodStats = PeriodStats(sessions: engine.archive, usage: usage,
                                       usageSnapshot: snapshot,
                                       calendar: calendar, now: { moment })
-        insightWeekSurface = makeInsightSurface(
-            range: .week, goal: goal, stats: stats, periodStats: periodStats,
-            snapshot: snapshot, moment: moment, calendar: calendar)
+        if !onlyMonth {
+            insightWeekSurface = makeInsightSurface(
+                range: .week, goal: goal, stats: stats, periodStats: periodStats,
+                snapshot: snapshot, moment: moment, calendar: calendar)
+        }
         insightMonthSurface = makeInsightSurface(
             range: .month, goal: goal, stats: stats, periodStats: periodStats,
             snapshot: snapshot, moment: moment, calendar: calendar)
@@ -290,9 +342,8 @@ extension SessionStore {
                                     moment: Date,
                                     calendar: Calendar) -> InsightSurface {
         let period = range.trackingPeriod
-        let rollup = periodStats.rollup(for: period, containing: moment)
         let today = calendar.startOfDay(for: moment)
-        let elapsedDays = rollup.days.filter { $0.date <= today }
+        let elapsedDays = periodStats.days(for: period, containing: moment).filter { $0.date <= today }
         let firstCompleteAccurateDay = SessionRecord.dayBounds(
             snapshot.accurateFrom, calendar: calendar)?.end
         let authoritativeDays = elapsedDays.filter { day in
@@ -357,7 +408,7 @@ extension SessionStore {
                                days: [PeriodDay],
                                calendar: Calendar) -> (hours: [RhythmHour], peak: String?) {
         var byClockHour: [Int: TimeInterval] = [:]
-        for day in days {
+        for day in days where day.tracked > 0 {
             guard let bounds = SessionRecord.dayBounds(day.date, calendar: calendar) else {
                 continue
             }

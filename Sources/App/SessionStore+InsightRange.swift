@@ -29,13 +29,37 @@ struct InsightReadingKey: Hashable {
     let scope: InsightRange
     let anchor: Date
     let limit: Int
+    let calendar: Calendar
+    let currentCalendar: Calendar
+    let today: Date
     let evidence: SessionStore.EvidenceRevision
-    let minute: Int
+    let settledUsageRevision: Int
+    let minute: Int?
     let agentGoalRule: AgentGoalRule
     let purposeOverridesDigest: String
     let appPurposeGeneration: UInt64
     let activityRuleVersion: UInt64
     let live: SessionStore.LiveSessionKey
+
+    /// Goal credit reads the whole local day, which can outlast the report's last day.
+    static func evidenceEnd(_ end: Date, calendar: Calendar, local: Calendar) -> Date {
+        guard calendar.timeZone != local.timeZone,
+              let lastDay = local.dateInterval(of: .day, for: end.addingTimeInterval(-1)) else { return end }
+        return max(end, lastDay.end)
+    }
+
+    /// A live minute or today's app checkpoint may replace a reading in place.
+    /// Past edits and a different running stretch need a fresh reading.
+    func canDisplayWhileRefreshing(_ previous: Self) -> Bool {
+        scope == previous.scope && anchor == previous.anchor && limit == previous.limit
+            && calendar == previous.calendar && currentCalendar == previous.currentCalendar
+            && today == previous.today && evidence.sameArchive(as: previous.evidence)
+            && settledUsageRevision == previous.settledUsageRevision
+            && agentGoalRule == previous.agentGoalRule && purposeOverridesDigest == previous.purposeOverridesDigest
+            && appPurposeGeneration == previous.appPurposeGeneration && activityRuleVersion == previous.activityRuleVersion
+            && live.threadID == previous.live.threadID && live.start == previous.live.start
+            && live.workType == previous.live.workType
+    }
 }
 
 struct InsightRangeFacts: Equatable {
@@ -96,41 +120,54 @@ struct InsightRangeFacts: Equatable {
 }
 
 extension SessionStore {
-    /// The range's grid, category shares, apps and goal rates. `periods` are
-    /// the projections the canvas already lists, so both describe the same days.
-    /// Everything History draws for one span: its periods and the facts across
-    /// them. Served from a one-entry cache until the evidence behind it
-    /// changes, or until the current minute turns over when today is in the
-    /// range — the only period whose figures can move without an archive write.
-    ///
-    /// The view reads this from `body`, and `body` runs once a second while a
-    /// session ticks. Before this the reading was rebuilt each time: every
-    /// day's projection, every session spread across the hour grid. A page of
-    /// History held a core at full load for as long as it was open.
-    private func insightCacheKey(scope: InsightRange, anchor: Date, limit: Int,
-                                 calendar: Calendar) -> InsightReadingKey {
+    /// Closed periods and idle readings keep the same key on a clock tick.
+    /// Keep both calendars: goal credit deliberately uses the local day.
+    func insightCacheKey(scope: InsightRange, anchor: Date, limit: Int,
+                         calendar: Calendar, factsOnly: Bool = true) -> InsightReadingKey {
+        let calendar = calendar.forPeriods
+        let moment = now()
         let day = calendar.startOfDay(for: anchor)
-        let today = calendar.startOfDay(for: now())
-        let clampedAnchor = min(today, day)
-        let anchorBounds: DateInterval?
-        switch scope {
-        case .day: anchorBounds = calendar.dateInterval(of: .day, for: clampedAnchor)
-        case .week: anchorBounds = calendar.dateInterval(of: .weekOfYear, for: clampedAnchor)
-        case .month: anchorBounds = calendar.dateInterval(of: .month, for: clampedAnchor)
+        let today = calendar.startOfDay(for: moment)
+        let clamped = min(today, day)
+        let bounds = calendar.dateInterval(of: scope.periodComponent, for: clamped)
+        let currentCalendar = Calendar.current
+        let usesBeats = !factsOnly || WorkType.startable.contains { ($0.dailyGoal ?? 0) > 0 }
+        let end = bounds?.end ?? clamped
+        let rangeEnd = usesBeats ? InsightReadingKey.evidenceEnd(end, calendar: calendar, local: currentCalendar) : end
+        let rangeStart = bounds.flatMap {
+            calendar.date(byAdding: scope.periodComponent, value: 1 - scope.boundedLimit(limit), to: $0.start)
+        }.flatMap {
+            calendar.dateInterval(of: scope.periodComponent, for: $0)?.start
+        } ?? clamped
+        let running = factsOnly ? storyRunningSpan : engine.runningSpan
+        let liveFocus = running.map { $0.start < rangeEnd && $0.end >= rangeStart } ?? false
+        // A pending close can replace an older checkpoint after tracking has stopped.
+        let overlayReachesRange = today < rangeEnd || tracker?.usageOverlaySessions().contains {
+            $0.start < rangeEnd
+        } == true
+        let liveUsage = tracker?.currentBundleID != nil && overlayReachesRange
+        let settledEnd = min(rangeEnd, today, currentCalendar.startOfDay(for: moment))
+        let settledUsageRevision = usage?.revision(reaching: settledEnd) ?? -1
+        var revision = evidenceRevision
+        if factsOnly {
+            revision.usage = usage?.revision(reaching: rangeEnd) ?? -1
+            if !overlayReachesRange { revision.overlay = 0 }
+            if usesBeats {
+                revision.beats = activityEvidence.archive.revision(reaching: rangeEnd)
+            }
         }
-        let includesToday = anchorBounds.map { today >= $0.start && today < $0.end } ?? (day >= today)
-        let rangeEnd = anchorBounds?.end ?? (calendar.date(byAdding: .day, value: 1, to: day) ?? day)
-        let liveTouchesRange = engine.runningSpan.map { $0.start < rangeEnd } ?? false
-        let minute = (includesToday || liveTouchesRange)
-            ? Int(now().timeIntervalSinceReferenceDate / 60) : 0
-        let live = minute != 0 ? liveSessionKey : .idle
-        return InsightReadingKey(scope: scope, anchor: day, limit: limit,
-                                 evidence: evidenceRevision, minute: minute,
+        let advances = liveFocus || liveUsage || (!factsOnly && today < rangeEnd)
+        return InsightReadingKey(scope: scope, anchor: day, limit: scope.boundedLimit(limit),
+                                 calendar: calendar, currentCalendar: currentCalendar, today: today,
+                                 evidence: usesBeats ? revision : revision.withoutBeats,
+                                 settledUsageRevision: settledUsageRevision,
+                                 minute: advances
+                                     ? Int((moment.timeIntervalSinceReferenceDate / 60).rounded(.down)) : nil,
                                  agentGoalRule: engine.store.agentGoalRule,
                                  purposeOverridesDigest: SessionActivityShape.digest(engine.store.purposeOverrides),
                                  appPurposeGeneration: AppPurposeCatalog.shared.generation,
                                  activityRuleVersion: engine.store.activityRuleVersion,
-                                 live: live)
+                                 live: liveFocus || (!factsOnly && advances) ? liveSessionKey : .idle)
     }
 
     func insightReading(scope: InsightRange,
@@ -138,7 +175,7 @@ extension SessionStore {
                         limit: Int,
                         calendar: Calendar = .current) -> InsightReading {
         let calendar = calendar.forPeriods
-        let key = insightCacheKey(scope: scope, anchor: anchor, limit: limit, calendar: calendar)
+        let key = insightCacheKey(scope: scope, anchor: anchor, limit: limit, calendar: calendar, factsOnly: false)
         if let cached = insightReadingCache[key] { return cached }
         insightReadingComputeCount &+= 1
         let periods = insightPeriodProjections(scope: scope, anchoredAt: anchor,
@@ -172,54 +209,160 @@ extension SessionStore {
         #if DAYBOOK_VERIFICATION
         HistoryPerformance.count("insight.build")
         #endif
-        let slices = insightPeriodSlices(scope: scope, anchoredAt: anchor, limit: limit, calendar: calendar)
+        let slices = insightPeriodSlices(for: key)
         let facts = computeInsightRangeFacts(periodStarts: slices.map(\.start),
                                              days: slices.flatMap(\.days),
-                                             scope: scope,
-                                             calendar: calendar)
+                                             scope: scope, calendar: calendar)
+        rememberInsightFacts(facts, for: key)
+        return facts
+    }
+
+    func cachedHistoryPeriodFacts(for key: InsightReadingKey) -> InsightRangeFacts? {
+        #if DAYBOOK_VERIFICATION
+        let measurement = HistoryPerformance.begin("insight.read")
+        defer { HistoryPerformance.end("insight.read", measurement) }
+        #endif
+        return insightFactsCache[key]
+    }
+
+    func isCurrentHistoryPeriodKey(_ key: InsightReadingKey) -> Bool {
+        periodCalendar == key.calendar
+            && insightCacheKey(scope: key.scope, anchor: key.anchor, limit: key.limit, calendar: key.calendar) == key
+    }
+
+    /// SwiftUI cancels the task when its selection disappears or is replaced.
+    /// Recheck the store before each batch as revisions can change before
+    /// SwiftUI processes the update. All store and catalogue reads stay local.
+    @MainActor
+    func loadHistoryPeriodFacts(for key: InsightReadingKey) async -> InsightRangeFacts? {
+        func isCurrent() -> Bool {
+            !Task.isCancelled && isCurrentHistoryPeriodKey(key)
+        }
+
+        guard await Self.nextHistoryRailTurn(), isCurrent() else { return nil }
+        if let cached = insightFactsCache[key] { return cached }
+        #if DAYBOOK_VERIFICATION
+        HistoryPerformance.count("insight.build")
+        #endif
+        var slices: [(start: Date, days: [Date])] = []
+        guard await Self.readHistoryPeriodBatches(0..<key.limit, while: isCurrent, read: { offset in
+            if let slice = self.insightPeriodSlice(for: key, offset: offset) { slices.append(slice) }
+        }) else { return nil }
+        guard let build = InsightRangeFactsBuild(periodStarts: slices.map(\.start), days: slices.flatMap(\.days),
+                                                 scope: key.scope, calendar: key.calendar,
+                                                 currentCalendar: key.currentCalendar) else {
+            guard isCurrent() else { return nil }
+            rememberInsightFacts(.empty, for: key)
+            return .empty
+        }
+
+        guard await Self.readHistoryPeriodBatches(engine.archive.records, while: isCurrent,
+                                                  read: build.addRecord) else { return nil }
+        #if DAYBOOK_VERIFICATION
+        HistoryPeriodFactsChecks.afterRecords?()
+        #endif
+        guard isCurrent() else { return nil }
+        let creditEnd = InsightReadingKey.evidenceEnd(build.range.end, calendar: key.calendar, local: key.currentCalendar)
+        let liveCreditStart = storyRunningSpan.flatMap { span in
+            span.start < creditEnd
+                ? build.currentCalendar.startOfDay(for: max(span.start, build.range.start)) : nil
+        }
+        // Read the live work, usage and affected goal days before yielding.
+        // The remainder uses this same usage snapshot and the archived records.
+        addRunningFocus(to: build)
+        let snapshot = effectiveUsageSnapshot
+        let sessions = snapshot?.sessions ?? usage?.sessions ?? []
+        if !build.goalTypes.isEmpty, let liveCreditStart {
+            let bounds = DateInterval(start: max(liveCreditStart, build.range.start), end: build.range.end)
+            let liveUsage = snapshot?.restricted(to: bounds).sessions ?? sessions
+            for session in liveUsage {
+                build.addGoalUsage(session, from: build.range.start, to: bounds.end, creditFrom: liveCreditStart)
+            }
+            for day in build.days where day >= liveCreditStart {
+                addGoalCredit(on: build.currentCalendar.startOfDay(for: day), to: build)
+            }
+        }
+        // The array is a value snapshot. Filter it in batches too, so a cold
+        // range does not synchronously index and copy the entire usage archive.
+        guard await Self.readHistoryPeriodBatches(sessions, while: isCurrent, read: { session in
+            build.addUsage(session, creditBefore: liveCreditStart)
+        }) else { return nil }
+        if !build.goalTypes.isEmpty {
+            guard await Self.readHistoryPeriodBatches(build.days, while: isCurrent, read: { day in
+                if let liveCreditStart, day >= liveCreditStart { return }
+                self.addGoalCredit(on: build.currentCalendar.startOfDay(for: day), to: build)
+            }) else { return nil }
+        }
+        let facts = build.facts()
+        guard isCurrent() else { return nil }
+        rememberInsightFacts(facts, for: key)
+        return facts
+    }
+
+    @MainActor
+    private static func readHistoryPeriodBatches<Items: Sequence>(
+        _ items: Items, while isCurrent: () -> Bool, read: (Items.Element) -> Void
+    ) async -> Bool {
+        var iterator = items.makeIterator()
+        while isCurrent() {
+            if readHistoryPeriodBatch(&iterator, read: read) { return isCurrent() }
+            guard await nextHistoryRailTurn() else { return false }
+        }
+        return false
+    }
+
+    private static func readHistoryPeriodBatch<Items: IteratorProtocol>(
+        _ iterator: inout Items, read: (Items.Element) -> Void
+    ) -> Bool {
+        #if DAYBOOK_VERIFICATION
+        let measurement = HistoryPerformance.begin("insight.slice")
+        defer { HistoryPerformance.end("insight.slice", measurement) }
+        #endif
+        let deadline = DispatchTime.now().uptimeNanoseconds + 4_000_000
+        while let item = iterator.next() {
+            read(item)
+            if DispatchTime.now().uptimeNanoseconds >= deadline { return false }
+        }
+        return true
+    }
+
+    @MainActor
+    static func nextHistoryRailTurn() async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        return !Task.isCancelled
+    }
+
+    private func rememberInsightFacts(_ facts: InsightRangeFacts, for key: InsightReadingKey) {
         insightFactsCache[key] = facts
         insightFactsCacheOrder.removeAll { $0 == key }
         insightFactsCacheOrder.append(key)
         while insightFactsCacheOrder.count > 8 {
             insightFactsCache.removeValue(forKey: insightFactsCacheOrder.removeFirst())
         }
-        return facts
     }
 
-    private func insightPeriodSlices(scope: InsightRange,
-                                     anchoredAt requestedAnchor: Date,
-                                     limit requestedLimit: Int,
-                                     calendar: Calendar) -> [(start: Date, end: Date, days: [Date])] {
-        let today = calendar.startOfDay(for: now())
-        let anchor = min(today, calendar.startOfDay(for: requestedAnchor))
-        let limit: Int
-        let component: Calendar.Component
-        switch scope {
-        case .day: limit = min(max(1, requestedLimit), 42); component = .day
-        case .week: limit = min(max(1, requestedLimit), 14); component = .weekOfYear
-        case .month: limit = min(max(1, requestedLimit), 240); component = .month
+    private func insightPeriodSlices(for key: InsightReadingKey) -> [(start: Date, days: [Date])] {
+        (0..<key.limit).compactMap { insightPeriodSlice(for: key, offset: $0) }
+    }
+
+    private func insightPeriodSlice(for key: InsightReadingKey, offset: Int) -> (start: Date, days: [Date])? {
+        let calendar = key.calendar
+        let component = key.scope.periodComponent
+        let anchor = min(key.today, key.anchor)
+        guard let reference = calendar.date(byAdding: component, value: -offset, to: anchor),
+              let bounds = calendar.dateInterval(of: component, for: reference) else { return nil }
+        let current = key.today >= bounds.start && key.today < bounds.end
+        let last = current ? key.today : calendar.date(byAdding: .day, value: -1, to: bounds.end) ?? bounds.start
+        var days: [Date] = []
+        var day = calendar.startOfDay(for: bounds.start)
+        while day <= last && days.count < 31 {
+            days.append(day)
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            day = calendar.startOfDay(for: next)
         }
-        var result: [(start: Date, end: Date, days: [Date])] = []
-        for offset in 0..<limit {
-            guard let reference = calendar.date(byAdding: component, value: -offset, to: anchor),
-                  let bounds = scope == .day
-                    ? calendar.dateInterval(of: .day, for: reference)
-                    : calendar.dateInterval(of: component, for: reference) else { continue }
-            let current = today >= bounds.start && today < bounds.end
-            let lastIncluded = current ? today
-                : calendar.date(byAdding: .day, value: -1, to: bounds.end) ?? bounds.start
-            var days: [Date] = []
-            var day = calendar.startOfDay(for: bounds.start)
-            var visited = 0
-            while day <= lastIncluded && visited < 31 {
-                visited += 1
-                days.append(day)
-                guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
-                day = calendar.startOfDay(for: next)
-            }
-            result.append((bounds.start, bounds.end, days))
-        }
-        return result
+        return (bounds.start, days)
     }
 
     func insightRangeFacts(periods: [StoryPeriodProjection],
@@ -227,143 +370,182 @@ extension SessionStore {
                            calendar: Calendar = .current) -> InsightRangeFacts {
         computeInsightRangeFacts(periodStarts: periods.map(\.start),
                                  days: periods.flatMap { $0.days.map(\.date) },
-                                 scope: scope,
-                                 calendar: calendar)
+                                 scope: scope, calendar: calendar)
     }
 
-    private func computeInsightRangeFacts(periodStarts: [Date],
-                                          days: [Date],
-                                          scope: InsightRange,
+    private func computeInsightRangeFacts(periodStarts: [Date], days: [Date], scope: InsightRange,
                                           calendar: Calendar) -> InsightRangeFacts {
+        guard let build = InsightRangeFactsBuild(periodStarts: periodStarts, days: days,
+                                                 scope: scope, calendar: calendar,
+                                                 currentCalendar: .current) else { return .empty }
+        for record in engine.archive.records { build.addRecord(record) }
+        addRunningFocus(to: build)
+        let snapshot = effectiveUsageSnapshot?.restricted(to: build.range)
+        for session in snapshot?.sessions ?? usage?.sessions ?? [] { build.addUsage(session) }
+        if !build.goalTypes.isEmpty {
+            for day in days { addGoalCredit(on: build.currentCalendar.startOfDay(for: day), to: build) }
+        }
+        return build.facts()
+    }
+
+    private func addRunningFocus(to build: InsightRangeFactsBuild) {
+        guard let running = storyRunningSpan else { return }
+        let start = max(running.start, build.range.start), end = min(running.end, build.range.end)
+        guard end > start else { return }
+        build.addFocus(start: start, end: end, type: engine.activeWorkType, work: engine.elapsed(in:))
+    }
+
+    private func addGoalCredit(on day: Date, to build: InsightRangeFactsBuild) {
+        guard build.focusedDaySet.contains(day) else { return }
+        // The card's own accounting: focus with app use recorded.
+        let credit = categoryCredit(on: day, usage: build.usageByDay[day] ?? [],
+                                    records: build.recordsByDay[day] ?? [], onlyTypes: build.goalTypes,
+                                    cacheActivity: false)
+        build.addGoalCredit(credit)
+    }
+}
+
+private extension InsightRange {
+    var periodComponent: Calendar.Component {
+        switch self {
+        case .day: return .day
+        case .week: return .weekOfYear
+        case .month: return .month
+        }
+    }
+
+    func boundedLimit(_ limit: Int) -> Int {
+        let maximum: Int
+        switch self {
+        case .day: maximum = 42
+        case .week: maximum = 14
+        case .month: maximum = 240
+        }
+        return min(max(1, limit), maximum)
+    }
+}
+
+/// The same ordered accumulation for synchronous reports and the History rail.
+private final class InsightRangeFactsBuild {
+    let days: [Date]
+    let range: DateInterval
+    let currentCalendar: Calendar
+    let goalTypes: [WorkType]
+    private let calendar: Calendar
+    private let rows: InsightGridRows
+    private var grid: [[TimeInterval]]
+    private var byCategory: [WorkType: TimeInterval] = [:]
+    private(set) var recordsByDay: [Date: [SessionRecord]] = [:]
+    private(set) var focusedDaySet: Set<Date> = []
+    private var appTotals: [String: (name: String, total: TimeInterval, longest: TimeInterval)] = [:]
+    private(set) var usageByDay: [Date: [AppUsageSession]] = [:]
+    private var usageDays: DayBoundsMemo
+    private var creditDays: DayBoundsMemo
+    private var focusedDays = 0
+    private var met: [WorkType: Int] = [:]
+
+    init?(periodStarts: [Date], days: [Date], scope: InsightRange,
+          calendar: Calendar, currentCalendar: Calendar) {
         guard let first = days.min(), let last = days.max(),
-              let rangeEnd = SessionRecord.dayBounds(last, calendar: calendar)?.end
-        else { return .empty }
-        let rangeStart = calendar.startOfDay(for: first)
-        let rows = InsightGridRows(scope: scope, periodStarts: periodStarts, calendar: calendar)
-        var grid = Array(repeating: Array(repeating: TimeInterval(0), count: 24), count: rows.labels.count)
-        var byCategory: [WorkType: TimeInterval] = [:]
-        let currentCalendar = Calendar.current
-        let goalTypes = WorkType.startable.filter { ($0.dailyGoal ?? 0) > 0 }
-        let wantsGoalRates = !goalTypes.isEmpty
-        var recordsByDay: [Date: [SessionRecord]] = [:]
-        var focusedDaySet: Set<Date> = []
+              let end = SessionRecord.dayBounds(last, calendar: calendar)?.end else { return nil }
+        self.days = days
+        self.calendar = calendar
+        self.currentCalendar = currentCalendar
+        usageDays = DayBoundsMemo(calendar: calendar)
+        creditDays = DayBoundsMemo(calendar: currentCalendar)
+        range = DateInterval(start: calendar.startOfDay(for: first), end: end)
+        rows = InsightGridRows(scope: scope, periodStarts: periodStarts, calendar: calendar)
+        grid = Array(repeating: Array(repeating: 0, count: 24), count: rows.labels.count)
+        goalTypes = WorkType.startable.filter { ($0.dailyGoal ?? 0) > 0 }
+    }
 
-        func spread(start: Date, end: Date, type: WorkType,
-                    work: ((start: Date, end: Date)) -> TimeInterval) {
-            HourlyWork.forEachHour(from: start, to: end, calendar: calendar, work: work) { slice, hour, seconds in
-                if let row = rows.row(for: slice) { grid[row][hour] += seconds }
-                byCategory[type, default: 0] += seconds
-            }
-        }
+    func addRecord(_ record: SessionRecord) {
+        let start = max(record.start, range.start), end = min(record.end, range.end)
+        guard end > start, record.countsAsFocus else { return }
+        addFocus(start: start, end: end, type: record.workType, work: record.workSeconds(in:), record: record)
+    }
 
-        func markFocusedDays(start: Date, end: Date,
-                             work: ((start: Date, end: Date)) -> TimeInterval,
-                             record: SessionRecord? = nil) {
-            var cursor = currentCalendar.startOfDay(for: start)
-            var visited = 0
-            while cursor < end && visited < HistoryStats.maximumCalendarDaysPerRecord {
-                visited += 1
-                guard let bounds = SessionRecord.dayBounds(cursor, calendar: currentCalendar) else { break }
-                if work(bounds) > 0 {
-                    focusedDaySet.insert(cursor)
-                    if wantsGoalRates, let record {
-                        recordsByDay[cursor, default: []].append(record)
-                    }
-                }
-                cursor = bounds.end
-            }
+    func addFocus(start: Date, end: Date, type: WorkType,
+                  work: ((start: Date, end: Date)) -> TimeInterval, record: SessionRecord? = nil) {
+        HourlyWork.forEachHour(from: start, to: end, calendar: calendar, work: work) { slice, hour, seconds in
+            if let row = rows.row(for: slice) { grid[row][hour] += seconds }
+            byCategory[type, default: 0] += seconds
         }
+        guard !goalTypes.isEmpty else { return }
+        var cursor = currentCalendar.startOfDay(for: start)
+        var visited = 0
+        while cursor < end && visited < HistoryStats.maximumCalendarDaysPerRecord {
+            visited += 1
+            guard let bounds = SessionRecord.dayBounds(cursor, calendar: currentCalendar) else { break }
+            if work(bounds) > 0 {
+                focusedDaySet.insert(cursor)
+                if let record { recordsByDay[cursor, default: []].append(record) }
+            }
+            cursor = bounds.end
+        }
+    }
 
-        for record in engine.archive.records where record.end > rangeStart && record.start < rangeEnd && record.countsAsFocus {
-            let start = max(record.start, rangeStart), end = min(record.end, rangeEnd)
-            guard end > start else { continue }
-            spread(start: start, end: end, type: record.workType, work: record.workSeconds(in:))
-            markFocusedDays(start: start, end: end, work: record.workSeconds(in:), record: record)
-        }
-        if engine.state != .idle, engine.activeCountsAsFocus {
-            let start = max(engine.sessionStartDate, rangeStart), end = min(now(), rangeEnd)
-            if end > start {
-                spread(start: start, end: end, type: engine.activeWorkType, work: engine.elapsed(in:))
-                markFocusedDays(start: start, end: end, work: engine.elapsed(in:))
+    func addUsage(_ session: AppUsageSession, creditBefore: Date? = nil) {
+        let start = max(session.start, range.start), end = min(session.end, range.end)
+        guard end > start else { return }
+        var cursor = start
+        var visited = 0
+        while cursor < end && visited < HistoryStats.maximumCalendarDaysPerRecord {
+            visited += 1
+            guard let bounds = usageDays.day(holding: cursor) else { break }
+            let low = max(start, bounds.start), high = min(end, bounds.end)
+            if high > low {
+                let seconds = high.timeIntervalSince(low)
+                let existing = appTotals[session.bundleID]
+                appTotals[session.bundleID] = (session.appName, (existing?.total ?? 0) + seconds,
+                                               max(existing?.longest ?? 0, seconds))
             }
+            cursor = bounds.end
         }
+        guard !goalTypes.isEmpty else { return }
+        addGoalUsage(session, from: start, to: min(end, creditBefore ?? end))
+    }
 
-        let categories = WorkTypeShare.shares(from: byCategory)
-
-        let rangeInterval = DateInterval(start: rangeStart, end: rangeEnd)
-        let usageSessions = effectiveUsageSnapshot?.restricted(to: rangeInterval).sessions
-            ?? usage?.sessions.filter { $0.end > rangeStart && $0.start < rangeEnd } ?? []
-        var appTotals: [String: (name: String, total: TimeInterval, longest: TimeInterval)] = [:]
-        var usageByDay: [Date: [AppUsageSession]] = [:]
-        for session in usageSessions {
-            let clippedStart = max(session.start, rangeStart)
-            let clippedEnd = min(session.end, rangeEnd)
-            guard clippedEnd > clippedStart else { continue }
-            var cursor = calendar.startOfDay(for: clippedStart)
-            var visited = 0
-            while cursor < clippedEnd && visited < HistoryStats.maximumCalendarDaysPerRecord {
-                visited += 1
-                guard let bounds = SessionRecord.dayBounds(cursor, calendar: calendar) else { break }
-                let low = max(clippedStart, bounds.start)
-                let high = min(clippedEnd, bounds.end)
-                if high > low {
-                    let seconds = high.timeIntervalSince(low)
-                    let existing = appTotals[session.bundleID]
-                    appTotals[session.bundleID] = (session.appName,
-                                                   (existing?.total ?? 0) + seconds,
-                                                   max(existing?.longest ?? 0, seconds))
-                }
-                cursor = bounds.end
+    func addGoalUsage(_ session: AppUsageSession, from lower: Date, to upper: Date, creditFrom: Date? = nil) {
+        var cursor = max(session.start, lower)
+        let end = min(session.end, upper)
+        var visited = 0
+        while cursor < end && visited < HistoryStats.maximumCalendarDaysPerRecord {
+            visited += 1
+            guard let bounds = creditDays.day(holding: cursor) else { break }
+            if focusedDaySet.contains(bounds.start), creditFrom.map({ bounds.start >= $0 }) ?? true {
+                usageByDay[bounds.start, default: []].append(session)
             }
-            if wantsGoalRates {
-                var dayCursor = currentCalendar.startOfDay(for: clippedStart)
-                var dayVisited = 0
-                while dayCursor < clippedEnd && dayVisited < HistoryStats.maximumCalendarDaysPerRecord {
-                    dayVisited += 1
-                    guard let bounds = SessionRecord.dayBounds(dayCursor, calendar: currentCalendar) else { break }
-                    if focusedDaySet.contains(dayCursor) {
-                        usageByDay[dayCursor, default: []].append(session)
-                    }
-                    dayCursor = bounds.end
-                }
-            }
+            cursor = bounds.end
         }
-        var appSum: TimeInterval = 0
-        for value in appTotals.values { appSum += value.total }
+    }
+
+    func addGoalCredit(_ credit: [String: TimeInterval]) {
+        focusedDays += 1
+        for type in goalTypes where (credit[type.rawValue] ?? 0) >= (type.dailyGoal ?? .infinity) {
+            met[type, default: 0] += 1
+        }
+    }
+
+    func facts() -> InsightRangeFacts {
+        let appSum: TimeInterval = appTotals.values.reduce(0) { $0 + $1.total }
         var apps: [AppRank] = []
         apps.reserveCapacity(appTotals.count)
         for (key, value) in appTotals {
-            let share: Double = appSum > 0 ? value.total / appSum : 0
+            let share = appSum > 0 ? value.total / appSum : 0
             apps.append(AppRank(bundleID: key, appName: value.name, total: value.total,
                                 share: share, longest: value.longest))
         }
-        apps.sort { (a: AppRank, b: AppRank) -> Bool in
+        apps.sort { a, b in
             a.total == b.total ? a.appName < b.appName : a.total > b.total
         }
-
-        let focusedDays = days.filter { focusedDaySet.contains(currentCalendar.startOfDay(for: $0)) }
-        var met: [WorkType: Int] = [:]
-        if wantsGoalRates {
-            for day in focusedDays {
-                let dayKey = currentCalendar.startOfDay(for: day)
-                // The card's own accounting: focus with app use recorded.
-                let credit = categoryCredit(on: dayKey,
-                                            usage: usageByDay[dayKey] ?? [],
-                                            records: recordsByDay[dayKey] ?? [],
-                                            onlyTypes: goalTypes,
-                                            cacheActivity: false)
-                for type in goalTypes where (credit[type.rawValue] ?? 0) >= (type.dailyGoal ?? .infinity) {
-                    met[type, default: 0] += 1
-                }
-            }
-        }
-        let goalRates = goalTypes.map {
+        let goalRates = focusedDays == 0 ? [] : goalTypes.map {
             InsightGoalRate(workType: $0, goal: $0.dailyGoal ?? 0,
-                            metDays: met[$0] ?? 0, focusedDays: focusedDays.count)
+                            metDays: met[$0] ?? 0, focusedDays: focusedDays)
         }
         return InsightRangeFacts(grid: grid, rowLabels: rows.labels, rowPhrases: rows.phrases,
-                                 categories: categories,
-                                 apps: apps, goalRates: focusedDays.isEmpty ? [] : goalRates)
+                                 categories: WorkTypeShare.shares(from: byCategory),
+                                 apps: apps, goalRates: goalRates)
     }
 }
 

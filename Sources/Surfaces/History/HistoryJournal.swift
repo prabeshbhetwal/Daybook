@@ -5,7 +5,7 @@ import AppKit
 /// deepest open row.
 struct HistoryWorkspace: View {
     @ObservedObject var store: SessionStore
-    @ObservedObject var navigation: MainWindowModel
+    let navigation: MainWindowModel
     @ObservedObject var settings: SettingsModel
     var scrolls = true
 

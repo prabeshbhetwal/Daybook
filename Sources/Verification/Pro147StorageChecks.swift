@@ -1172,6 +1172,7 @@ enum Pro147StorageChecks: CheckSuite {
             guard mac.store.chooseSharingFolder(shared, personal: true) == nil else { return ["no folder"] }
             let model = SharingWorkspaceModel(store: mac.store)
             model.reloadSettings()
+            guard mainQueueReady(&problems) else { return problems }
             model.lookForPersonalUpdates()
             let deadline = Date().addingTimeInterval(10)
             while model.isBusy, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }

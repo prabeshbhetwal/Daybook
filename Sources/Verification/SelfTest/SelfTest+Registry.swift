@@ -359,6 +359,12 @@ extension SelfTest {
             + AskAppAndIconChecks.tests
             + DailyReviewChecks.performanceTests
             + HistoryGridPerformanceChecks.layoutTests
+            + HistoryAppLensFigureChecks.calendarTests
+            + HistoryGridPerformanceChecks.interactionTests
+            + HistoryPeriodFactsChecks.tests
+            + HistoryRowsPerformanceChecks.tests
+            + HistoryChartInteractionChecks.tests
+            + HistoryRowsPerformanceChecks.keyboardTests
             + BackgroundAgentAndSplitChecks.tests
     }
 

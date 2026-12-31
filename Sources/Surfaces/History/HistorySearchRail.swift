@@ -6,11 +6,14 @@ import SwiftUI
 /// which categories it shows up in.
 struct HistorySearchRail: View {
     @ObservedObject var store: SessionStore
-    @ObservedObject var navigation: MainWindowModel
+    let navigation: MainWindowModel
     let entries: [JournalEntry]
     let lens: HistoryAppLens?
 
     var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("searchRail.body", store: store)
+        #endif
         if let lens, let bundleID = store.historyFilter.appBundleID {
             let name = store.historyAppName(for: bundleID)
             splitTile(lens, name: name)

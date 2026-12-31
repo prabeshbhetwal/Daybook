@@ -169,7 +169,7 @@ fi
 # PersistenceStore, also often called `store`, has its own automaticActivityRecord,
 # savedActivities and state, so those three setters cannot be told apart here.
 if keep_internals store Sources/App/SessionStore \
-  'LiveFrame|activityEvidence|afterBreakEnded|agentTimelineArchiveRevision|agentTimelineCache|appliedDefaultWorkType|apply|applyPomodoroPreferences|awardClosingGoalDay|awardObservation|awardPastCache|breakEndRetryAfter|cachedTypical|cachedTypicalMinute|callCache|categoryCorrections|clockWatch|closeEmptyParkFieldIfSessionStarted|completePomodoroWorkReachedZeroIfNeeded|currentBreakPlan|deferredAutomationPending|earliestDayCache|earnedAwardArchive|effectiveBreakPlanForPomodoro|frontmostApplication|handlePomodoroBreakEnded|historyAppLensCache|historySearchAppsCache|historySearchIndex|historySearchMatchesCache|historySearchNames|historySearchWarmPass|historySortedUsageCache|idle|isReplacingSessionForPomodoro|lastLiveFrame|lastSettledBreak|lastTrafficRead|linkStartedBreakToPomodoroIfActive|mergePair|noteBeatReading|notePomodoroAwayDecision|notePomodoroSystemAwayBegan|notePomodoroSystemPresenceConfirmed|observeStandalonePomodoroIdle|parkedWorkCache|pendingWakeActivation|pomodoroAutoBreakHeld|presenceGate|previousHandedOffForPomodoro|previousSessionStateForPomodoro|previousSessionThreadForPomodoro|quietSampler|readDisplayAwake|rebindPomodoroToActiveSession|recordableBreakLength|refreshBreak|rejudgingClosedGoals|restorePomodoroOnInit|schedulesTicker|settleEndedBreak|sharingMemory|sharingRemovals|skipAdvancingBreakToNextRound|startTicker|stopTicker|storyHoles|sustained|syncBreakRemaining|syncPomodoroClock|syncPomodoroWithSessionState|tick|tickBreak|tickPomodoro|ticker|trafficReadPending|undoRestoringRecords|updateTicker|watchingCache|workLoad|workTraffic' \
+  'LiveFrame|activityEvidence|afterBreakEnded|agentTimelineArchiveRevision|agentTimelineCache|appliedDefaultWorkType|apply|applyPomodoroPreferences|awardClosingGoalDay|awardObservation|awardPastCache|breakEndRetryAfter|cachedTypical|cachedTypicalMinute|callCache|categoryCorrections|clockWatch|closeEmptyParkFieldIfSessionStarted|completePomodoroWorkReachedZeroIfNeeded|currentBreakPlan|deferredAutomationPending|earliestDayCache|earnedAwardArchive|effectiveBreakPlanForPomodoro|frontmostApplication|fullInsightsVisible|handlePomodoroBreakEnded|historyAppLensCache|historyMonthInsightClaims|historySearchAppsCache|historySearchIndex|historySearchMatchesCache|historySearchNames|historySearchWarmPass|historySortedUsageCache|idle|insightMonthStamp|insightWeekStamp|isReplacingSessionForPomodoro|lastLiveFrame|lastSettledBreak|lastTrafficRead|linkStartedBreakToPomodoroIfActive|mergePair|noteBeatReading|notePomodoroAwayDecision|notePomodoroSystemAwayBegan|notePomodoroSystemPresenceConfirmed|observeStandalonePomodoroIdle|parkedWorkCache|pendingWakeActivation|pomodoroAutoBreakHeld|presenceGate|previousHandedOffForPomodoro|previousSessionStateForPomodoro|previousSessionThreadForPomodoro|quietSampler|readDisplayAwake|rebindPomodoroToActiveSession|recordableBreakLength|refreshBreak|refreshVisibleInsights|rejudgingClosedGoals|restorePomodoroOnInit|schedulesTicker|settleEndedBreak|sharingMemory|sharingRemovals|skipAdvancingBreakToNextRound|startTicker|stopTicker|storyHoles|sustained|syncBreakRemaining|syncPomodoroClock|syncPomodoroWithSessionState|tick|tickBreak|tickPomodoro|ticker|trafficReadPending|undoRestoringRecords|updateTicker|watchingCache|workLoad|workTraffic' \
   'activityAutomationError|breakCountdown|breakRemaining|canUndoCorrection|correctionError|dashboardArchiveReadModelGeneration|dashboardReadModelGeneration|elapsed|goal|historyIndexGeneration|historyMenuApp|historyMenuWorkType|historyParsedSearch|historySearchText|isBreakDue|isOutsideWorkingHours|longestToday|nextBreakTier|pendingBreakPrompt|pendingActivityChoice|pendingAway|pendingAwayRange|pomodoroOvertime|pomodoroProgress|pomodoroRemaining|pomodoroRemainingShare|previousSession|quickStarts|reviewReadModelGeneration|sessionsToday|streak|streakBest|suggestedBreakLength|threadElapsed|todayTotal|trackedToday|weekBars'; then
   echo "error: the lines above reach into the internals of Sources/App/SessionStore*.swift; add a method there instead" >&2
   exit 1
@@ -885,7 +885,17 @@ ENT
     xattr -cr "${SELFTEST_APP_DIR}"
     codesign --force "${SELFTEST_SIGN_FLAGS[@]+"${SELFTEST_SIGN_FLAGS[@]}"}" \
       --entitlements "${LOCAL_SB_ENT}" --sign "${SIGN_IDENTITY}" "${SELFTEST_APP_DIR}" >/dev/null 2>&1
-    "${SELFTEST_APP_DIR}/Contents/MacOS/${APP_NAME}" --selftest
+    if [ "${QUICK}" -eq 1 ] && [ -z "${FC_SELFTEST_PART+x}" ]; then
+      # Isolate accumulated AppKit work, but run serially in the shared sandbox.
+      PARTS=4
+      PART_FAILED=0
+      for ((part = 1; part <= PARTS; part++)); do
+        FC_SELFTEST_PART="${part}/${PARTS}" "${SELFTEST_APP_DIR}/Contents/MacOS/${APP_NAME}" --selftest || PART_FAILED=1
+      done
+      [ "${PART_FAILED}" -eq 0 ] || exit 1
+    else
+      "${SELFTEST_APP_DIR}/Contents/MacOS/${APP_NAME}" --selftest
+    fi
   elif [ "${QUICK}" -eq 1 ]; then
     # Independent parts of the suite side by side. Each run has its own
     # preferences suite and scratch folders, so they do not meet.

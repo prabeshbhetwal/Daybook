@@ -46,6 +46,13 @@ struct HistoryGridBlock: Equatable, Identifiable {
 
 struct HistoryDayGrid: Equatable {
     let blocks: [HistoryGridBlock]
+
+    func containsDay(in span: DateInterval) -> Bool {
+        blocks.contains { block in
+            block.month.start < span.end && span.start < block.month.end
+                && block.cells.contains { span.holds($0.day) }
+        }
+    }
 }
 
 /// Lays the recorded days out as month blocks, oldest first. Pure, like the
@@ -100,6 +107,18 @@ enum HistoryDayGridBuilder {
         let live = live.flatMap { calendar.startOfDay(for: $0.date) == today ? $0 : nil }
         func patched(_ old: HistoryGridCell) -> HistoryGridCell {
             cell(old.day, focused: old.day == today ? (live?.focused ?? old.focused) : old.focused, today: today)
+        }
+        // A same-day tick can reuse the older months' cell buffers.
+        if let current = grid.blocks.last, let index = current.cells.firstIndex(where: \.isToday),
+           current.cells[index].day == today {
+            let day = patched(current.cells[index])
+            guard day != current.cells[index] else { return grid }
+            var cells = current.cells
+            cells[index] = day
+            var blocks = grid.blocks
+            blocks[blocks.count - 1] = HistoryGridBlock(month: current.month, leadingBlanks: current.leadingBlanks,
+                                                       cells: cells, showsYear: current.showsYear)
+            return HistoryDayGrid(blocks: blocks)
         }
         return HistoryDayGrid(blocks: grid.blocks.map {
             HistoryGridBlock(month: $0.month, leadingBlanks: $0.leadingBlanks, cells: $0.cells.map(patched),

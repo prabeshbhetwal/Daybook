@@ -40,8 +40,8 @@ enum HistoryGridViewChecks: CheckSuite {
     }
 
     @MainActor private static func view(_ grid: HistoryDayGrid) -> HistoryDayGridView {
-        HistoryDayGridView(grid: grid, link: HistoryGridLink(), focusedSpan: nil,
-                           onPickDay: { _ in }, onPickMonth: { _ in }, calendar: calendar)
+        HistoryDayGridView(grid: grid, link: HistoryGridLink(), navigation: MainWindowModel(),
+                           rootLevel: .month, calendar: calendar)
     }
 
     // MARK: - Words
@@ -115,6 +115,24 @@ enum HistoryGridViewChecks: CheckSuite {
         expect(!toCome.isEmpty, "the fixture has days to come in November", &problems)
         expect(children.count == 15 && Set(children).isDisjoint(with: toCome),
                "November's children are its 15 recorded days and no day to come, got \(children.count)", &problems)
+        return problems
+    }
+
+    static func monthInputGeometry() -> [String] {
+        var problems: [String] = []
+        let days = HistoryGridDays(leadingBlanks: 6, hitSize: 22.5)
+        let count = 31
+        let hits = days.hitRect(at: 0)
+        expect(days.index(at: CGPoint(x: hits.minX + 0.25, y: hits.minY + 0.25), count: count) == 0
+               && days.index(at: CGPoint(x: hits.maxX, y: 0), count: count) == 1,
+               "day targets lost their half gaps or week boundary", &problems)
+        expect(days.index(at: .zero, count: count) == nil
+               && days.index(at: days.origin(at: count), count: count) == nil
+               && days.index(at: CGPoint(x: -0.25, y: hits.midY), count: count) == nil,
+               "a blank or outside point became a day target", &problems)
+        let lit = days.columnRects(for: 0..<3)
+        expect(lit == [hits, CGRect(x: 22.5, y: 0, width: 22.5, height: 45)],
+               "a partial spotlight lost a day across a week boundary: \(lit)", &problems)
         return problems
     }
 

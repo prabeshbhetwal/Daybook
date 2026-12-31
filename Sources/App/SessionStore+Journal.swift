@@ -197,6 +197,18 @@ extension SessionStore {
         return entries
     }
 
+    /// Search results can change under a saved selection after a correction.
+    func historyShowsSession(_ pick: HistorySessionPick) -> Bool {
+        guard historyFilter.isActive else { return true }
+        if let lens = historyAppLens() {
+            return lens.sessions.contains { $0.day == pick.day && $0.threadID == pick.thread }
+        }
+        return historyJournal().contains {
+            guard case .day(let row) = $0, row.date == pick.day else { return false }
+            return row.threads?.contains(pick.thread) ?? true
+        }
+    }
+
     var searchJournalKey: SearchJournalKey {
         SearchJournalKey(filter: historyFilter, evidence: evidenceRevision.withoutBeats,
                          indexGeneration: historyIndexGeneration)
