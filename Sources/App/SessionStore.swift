@@ -561,8 +561,12 @@ final class SessionStore: ObservableObject {
     /// Marks a ticker-only Review update: patch the current live day instead
     /// of rebuilding stable all-history evidence.
     var reviewLiveTailRefreshPending = false
-    var insightsVisible = false
+    var fullInsightsVisible = false
+    var historyMonthInsightClaims: Set<UUID> = []
+    var insightsVisible: Bool { fullInsightsVisible || !historyMonthInsightClaims.isEmpty }
     var insightsRefreshPending = true
+    var insightMonthStamp: InsightMonthStamp?
+    var insightWeekStamp: InsightMonthStamp?
     /// Read-model generations change only after a real rebuild. They support
     /// coalescing diagnostics and keep unchanged ticker frames observable.
     var dashboardReadModelGeneration = 0

@@ -10,6 +10,13 @@ enum HistoryPerformance {
     static var counts: [String: Int] = [:]
     static var times: [String: UInt64] = [:]
     static weak var hoverLink: HistoryGridLink?
+    // Other offscreen windows may finish a layout during a hosted check.
+    static weak var measuredStore: SessionStore?
+    private static var readyPeriod: InsightReadingKey?
+
+    static func periodRendered(_ key: InsightReadingKey?) {
+        if enabled { readyPeriod = key }
+    }
     enum Omission: String { case none, grid, rows }
     static var omission = Omission.none
     private static var monthTrace: [String]?
@@ -18,18 +25,23 @@ enum HistoryPerformance {
                                           "flush.layout", "flush.display", "flush.events",
                                           "scope.insights"]
 
-    static func capture(_ link: HistoryGridLink) {
-        if enabled { hoverLink = link }
+    @MainActor static func capture(_ link: HistoryGridLink, navigation: MainWindowModel) {
+        guard enabled else { return }
+        if let measuredStore, navigation.store !== measuredStore { return }
+        if hoverLink !== link { link.initialFocus = link.focusedSpan }
+        hoverLink = link
     }
 
-    static func count(_ name: String) {
+    static func count(_ name: String, store: SessionStore? = nil) {
         guard enabled else { return }
+        if let store, let measuredStore, measuredStore !== store { return }
         counts[name, default: 0] += 1
         if let entries = monthTrace?.count, entries < 120, traceEvents.contains(name) { monthTrace?.append(name) }
     }
 
-    static func begin(_ name: String) -> UInt64? {
+    static func begin(_ name: String, store: SessionStore? = nil) -> UInt64? {
         guard enabled else { return nil }
+        if let store, let measuredStore, measuredStore !== store { return nil }
         count(name)
         return DispatchTime.now().uptimeNanoseconds
     }
@@ -57,6 +69,7 @@ enum HistoryPerformance {
         enabled = true
         defer {
             enabled = false
+            readyPeriod = nil
             omission = .none
             monthTrace = nil
         }
@@ -113,6 +126,7 @@ enum HistoryPerformance {
         func take(_ name: String, layout: NSView? = nil, _ action: () -> Void) {
             counts.removeAll(keepingCapacity: true)
             times.removeAll(keepingCapacity: true)
+            readyPeriod = nil
             if name.hasPrefix("day-review-") { counts["correction.recordLookup"] = 0 }
             let builds = store.map { ($0.historyTreeComputeCount, $0.historySearchIndexBuildCount) }
             let start = DispatchTime.now().uptimeNanoseconds
@@ -129,7 +143,7 @@ enum HistoryPerformance {
                                                        cpu: Double(elapsedCPU) / 1e6, work: counts, elapsed: times))
         }
         // The original three-trial profile and omissions remain comparable.
-        // An explicit trial count also measures returning with the same store.
+        // Explicit trials also exercise a return, live selection changes and search.
         let arguments = CommandLine.arguments
         let trialFlag = arguments.firstIndex(of: "--history-trials")
         var trials = 3
@@ -208,9 +222,29 @@ enum HistoryPerformance {
                 end("open.host", install)
                 if let content = window.contentView { settle(content) }
             }
+            // Keep the first settled layout and the fully populated rail as separate timings.
+            func checkPeriod(_ name: String) throws {
+                guard let host = window.contentView, let initial = samples[name]?.last else {
+                    throw Failure(message: "missing layout for \(name)")
+                }
+                let calendar = store.periodCalendar
+                let read = HistoryPeriodRail.reading(for: navigation.historyOpen.last, top: store.historyTop(), calendar: calendar)
+                let key = store.insightCacheKey(scope: read.scope, anchor: read.anchor, limit: read.limit, calendar: calendar)
+                let start = DispatchTime.now().uptimeNanoseconds
+                let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+                while readyPeriod != key && DispatchTime.now().uptimeNanoseconds - start < 10_000_000_000 {
+                    settle(host)
+                }
+                try require(readyPeriod == key, "\(name) left the period rail incomplete or stale")
+                samples[name + "-ready", default: []].append(Sample(
+                    wall: initial.wall + Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6,
+                    cpu: initial.cpu + Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu) / 1e6,
+                    work: counts, elapsed: times))
+            }
             take("open" + suffix, openHistory)
             try require((samples["open" + suffix]?.last?.work["tree.body", default: 0] ?? 0) > 0, "History did not render")
             if trialFlag != nil, variant == .none {
+                try checkPeriod("open")
                 let path = navigation.historyOpen
                 let summary = store.historySummary()
                 let grid = store.historyDayGrid()
@@ -222,6 +256,7 @@ enum HistoryPerformance {
                 navigation.open(tab: .story)
                 store.setReviewVisible(false)
                 take("reopen", openHistory)
+                try checkPeriod("reopen")
                 try require(counts["tree.body", default: 0] > 0 && navigation.historyOpen == path
                             && navigation.historyFocus == .row(selected) && store.historySummary() == summary
                             && store.historyDayGrid() == grid, "reopening changed the History path, focus or figures")
@@ -245,8 +280,9 @@ enum HistoryPerformance {
                     monthTrace = nil
                 }
                 try require(navigation.historyOpen.last == place, "\(level) did not open")
+                if trialFlag != nil, variant == .none, level != .day { try checkPeriod("open-\(level)") }
             }
-            if trial == 0 {
+            func scroll(_ name: String) throws {
                 guard let scroll = scrollViews(in: host).max(by: { $0.frame.width < $1.frame.width }),
                       let document = scroll.documentView else { throw Failure(message: "missing History scroll view") }
                 let clip = scroll.contentView
@@ -254,21 +290,23 @@ enum HistoryPerformance {
                 for _ in 0..<8 {
                     let y = clip.bounds.origin.y
                     let bottom = max(0, document.frame.height - clip.bounds.height)
-                    let next = y + 110 <= bottom ? y + 110 : max(0, y - 180)
-                    take("scroll", layout: host) {
+                    let next = y < bottom ? min(bottom, y + 110) : max(0, y - 180)
+                    take(name, layout: host) {
                         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: next))
                         scroll.reflectScrolledClipView(clip)
                     }
                     if clip.bounds.origin.y != y { moved += 1 }
                 }
                 try require(moved > 0, "History scroll view did not move")
-                navigation.navigateHistory(to: nil)
-                settle(host)
+            }
+            if trial == 0 {
+                try scroll("scroll")
+                take("all-history", layout: host) { navigation.navigateHistory(to: nil) }
+                if trialFlag != nil { try checkPeriod("all-history") }
                 guard let link = hoverLink, let grid = store.historyDayGrid(), let block = grid.blocks.first else {
                     throw Failure(message: "History grid did not render")
                 }
-                link.span = block.month
-                settle(host)
+                take("hover-enter", layout: host) { link.span = block.month }
                 for cell in block.cells.prefix(12) {
                     take("hover", layout: host) { link.day = cell.day }
                 }
@@ -278,8 +316,7 @@ enum HistoryPerformance {
                         link.day = block.cells.first?.day
                     }
                 }
-                link.clear()
-                settle(host)
+                take("hover-exit", layout: host) { link.clear() }
                 if let week = HistoryTreeBuilder.pathToToday(top: store.historyTop(), calendar: calendar).last {
                     navigation.openHistory(place: week)
                     settle(host)
@@ -290,6 +327,47 @@ enum HistoryPerformance {
                     trialClock.advance(1)
                     take("live", layout: host) { store.runTick() }
                 }
+            }
+            if trialFlag != nil, variant == .none {
+                if navigation.historyOpen.last?.level != .day {
+                    navigation.openHistory(day: target)
+                    settle(host)
+                }
+                take("leave-day", layout: host) { _ = navigation.foldDeepestHistory() }
+                try checkPeriod("leave-day")
+                try require(counts["grid.body", default: 0] > 0 && counts["grid.button.new", default: 0] == 0
+                            && counts["grid.ink.raster", default: 0] == 0,
+                            "returning from a day recreated its calendar controls or unchanged artwork")
+                guard navigation.historyOpen.last?.level == .week,
+                      let month = HistoryTreeBuilder.pathToToday(top: store.historyTop(), calendar: calendar)
+                        .first(where: { $0.level == .month }) else {
+                    throw Failure(message: "could not return to the overview")
+                }
+                take("current-month", layout: host) { navigation.openHistory(place: month) }
+                try checkPeriod("current-month")
+                guard let before = store.historyDayGrid() else { throw Failure(message: "missing live grid") }
+                take("minute-month", layout: host) {
+                    trialClock.advance(60)
+                    store.runTick()
+                }
+                try require(navigation.historyOpen.last == month && store.historyDayGrid() != before,
+                            "the running session did not update its selected month")
+                try require(counts["grid.body", default: 0] > 0 && counts["grid.month.body"] == 1,
+                            "a minute change should redraw only today's month")
+                try checkPeriod("minute-month")
+                if trial == 0 { try scroll("overview-scroll") }
+                let selection = navigation.historyOpen
+                take("first-letter", layout: host) { store.setHistoryQuery("s") }
+                try require(store.historySearchMatches().count == records.count, "broad search lost sessions")
+                take("second-letter", layout: host) { store.setHistoryQuery("sa") }
+                try require(store.historySearchMatches().count == records.count && counts["search.build"] == 0,
+                            "refining the search changed matching sessions or rebuilt the index")
+                take("clear-search", layout: host) { store.clearHistoryFilters() }
+                take("app-filter", layout: host) { store.setHistoryApp("com.apple.Safari") }
+                try require(store.historyAppLens()?.usedByDay.count == days, "app filter lost usage days")
+                take("clear-app", layout: host) { store.clearHistoryFilters() }
+                try require(!store.historyFilter.isActive && navigation.historyOpen == selection,
+                            "clearing filters lost the selected month")
             }
             store.setReviewVisible(false)
             window.orderOut(nil)

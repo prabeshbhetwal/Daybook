@@ -6,19 +6,20 @@ import Foundation
 /// menu and the field cannot disagree.
 extension SessionStore {
     func setHistoryQuery(_ text: String) {
-        historySearchText = text
+        // TextField writes back its unchanged text when keyboard focus moves to a row.
+        if historySearchText != text { historySearchText = text }
         foldHistorySearch()
     }
 
     /// The app menu's pick. A name typed for an app goes from the text, so the
     /// field and the menu never name two apps.
     func setHistoryApp(_ bundleID: String?) {
-        historyMenuApp = bundleID
+        if historyMenuApp != bundleID { historyMenuApp = bundleID }
         removeTypedPhrases(of: .app)
     }
 
     func setHistoryWorkType(_ workType: WorkType?) {
-        historyMenuWorkType = workType
+        if historyMenuWorkType != workType { historyMenuWorkType = workType }
         removeTypedPhrases(of: .category)
     }
 
@@ -31,8 +32,8 @@ extension SessionStore {
     }
 
     func clearHistoryFilters() {
-        historyMenuApp = nil
-        historyMenuWorkType = nil
+        if historyMenuApp != nil { historyMenuApp = nil }
+        if historyMenuWorkType != nil { historyMenuWorkType = nil }
         setHistoryQuery("")
     }
 

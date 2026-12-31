@@ -171,7 +171,7 @@ extension SessionStore {
                 reviewLiveTailRefreshPending = false
                 refreshReview()
             } else { reviewRefreshPending = true }
-            if insightsVisible { refreshInsights() } else { insightsRefreshPending = true }
+            if insightsVisible { refreshVisibleInsights() } else { insightsRefreshPending = true }
             refreshBreak()
             refreshBeforeMeeting(at: moment)
             updateTicker()
@@ -334,8 +334,12 @@ extension SessionStore {
             }
             if minuteChanged {
                 if dashboardVisible || !parkedWork.isEmpty { clock.storyMinute = minute }
-                if insightsVisible { refreshInsights() }
-                else if hasLiveTail { insightsRefreshPending = true }
+                // Pace and the comparable previous period advance even while idle.
+                if insightsVisible {
+                    refreshVisibleInsights()
+                } else if hasLiveTail {
+                    insightsRefreshPending = true
+                }
             }
         }
     }

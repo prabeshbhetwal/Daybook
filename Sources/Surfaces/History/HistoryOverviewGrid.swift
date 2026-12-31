@@ -25,12 +25,8 @@ struct HistoryOverviewGrid: View, Equatable {
         #if DAYBOOK_VERIFICATION
         let _ = HistoryPerformance.count("overview.body")
         #endif
-        HistoryDayGridView(grid: data.grid, link: link, focusedSpan: nil,
-                           onPickDay: { navigation.openHistory(day: $0) },
-                           onPickMonth: HistoryOverviewGrid.reachesMonths(data.rootLevel)
-                               ? { HistoryOverviewGrid.openMonth($0, in: navigation, rootLevel: data.rootLevel) } : nil,
+        HistoryDayGridView(grid: data.grid, link: link, navigation: navigation, rootLevel: data.rootLevel,
                            calendar: data.calendar)
             .padding(.horizontal, HistoryRowLayout.inset)
-            .onDisappear(perform: link.clear)
     }
 }

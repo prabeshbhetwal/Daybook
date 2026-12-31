@@ -114,7 +114,7 @@ extension SessionStore {
         }
         if insightsVisible, insightsRefreshPending {
             insightsRefreshPending = false
-            refreshInsights()
+            refreshVisibleInsights()
         }
         refreshTransactionDepth = 0
         // A synchronous observer may have requested another pass while values

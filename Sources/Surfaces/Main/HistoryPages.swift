@@ -2,10 +2,15 @@ import SwiftUI
 
 /// The History switch sits above each reader, independent of the Timeline tree.
 struct HistoryPages: View {
+    private final class TimelineLifecycle {
+        var generation = 0
+    }
+
     @ObservedObject var store: SessionStore
     @ObservedObject var navigation: MainWindowModel
     let settings: SettingsModel
     var timelineScrolls = true
+    @State private var timelineLifecycle = TimelineLifecycle()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,7 +35,10 @@ struct HistoryPages: View {
                         store.setReviewVisible(true)
                         revealPickedSessionAfterMount()
                     }
-                    .onDisappear { store.setReviewVisible(false) }
+                    .onDisappear {
+                        timelineLifecycle.generation &+= 1
+                        store.setReviewVisible(false)
+                    }
             case .projects:
                 ProjectHistoryView(store: store, openSession: navigation.showProjectSession)
             case .agents:
@@ -47,10 +55,14 @@ struct HistoryPages: View {
     private func revealPickedSessionAfterMount() {
         guard let pick = navigation.historySession, !navigation.hasPendingHistorySearchFocus else { return }
         let request = navigation.historyScrollRequest
+        let generation = timelineLifecycle.generation
+        let filter = store.historyFilter
         DispatchQueue.main.async {
-            guard navigation.workspace == .history, navigation.historyPage == .timeline,
+            guard timelineLifecycle.generation == generation,
+                  navigation.workspace == .history, navigation.historyPage == .timeline,
                   navigation.historySession == pick, navigation.historyScrollRequest == request,
-                  !navigation.hasPendingHistorySearchFocus else { return }
+                  store.historyFilter == filter,
+                  !navigation.hasPendingHistorySearchFocus, store.historyShowsSession(pick) else { return }
             navigation.revealHistory(target: pick.scrollID, focus: nil)
         }
     }
