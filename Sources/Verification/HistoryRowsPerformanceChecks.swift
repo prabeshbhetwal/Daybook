@@ -457,17 +457,27 @@ enum HistoryRowsPerformanceChecks: CheckSuite {
         MainActor.assumeIsolated {
             let calendar = Calendar.current.forPeriods
             let day = calendar.startOfDay(for: SelfTest.base)
-            var picks: [Date] = []
-            let picker = DayPickerCalendar(selected: day, earliest: nil, goal: 3_600, calendar: calendar,
-                                           facts: { _ in [:] }, onPick: { picks.append($0) })
-            withOffscreenHost(picker, size: CGSize(width: 720, height: 840), takesKeyFocus: true) { host in
-                guard let window = host.window, sendKey(123, "\u{F702}", to: window) else { return }
-                HistoryPerformance.settle(host)
-                _ = sendKey(36, "\r", to: window)
-                HistoryPerformance.settle(host)
+            let previous = calendar.date(byAdding: .day, value: -1, to: day)!
+            for withField in [false, true] {
+                var picks: [Date] = []
+                let picker = DayPickerCalendar(selected: day, earliest: nil, goal: 3_600, calendar: calendar,
+                                               facts: { _ in [:] }, onPick: { picks.append($0) })
+                // A default button can forward both keys even if the grid never took focus.
+                let content = VStack {
+                    if withField { TextField("Find", text: .constant("")) }
+                    picker
+                }
+                withOffscreenHost(content, size: CGSize(width: 720, height: 840), takesKeyFocus: true) { host in
+                    guard let window = host.window, sendKey(123, "\u{F702}", to: window) else { return }
+                    HistoryPerformance.settle(host)
+                    _ = sendKey(36, "\r", to: window)
+                    HistoryPerformance.settle(host)
+                }
+                if picks != [previous] {
+                    return ["Arrow Left and Return missed the previous day (competing field: \(withField))"]
+                }
             }
-            return picks == [calendar.date(byAdding: .day, value: -1, to: day)!] ? []
-                : ["Arrow Left and Return did not pick the previous day"]
+            return []
         }
     }
 
