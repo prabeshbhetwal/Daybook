@@ -253,12 +253,14 @@ struct StoryAgentStrip: View {
     }
 
     private func agentLabel(for range: DateInterval) -> String {
-        let names = detail.tools.filter { tool in
+        let tools = AgentTimeline.orderedTools(detail.tools.filter { tool in
             !tool.kind.isWait && tool.ranges.contains { $0.start <= range.start && range.end <= $0.end }
-        }.map(\.tool.name)
-        let name = names.isEmpty ? "Agent" : Set(names).sorted().joined(separator: ", ")
-        guard let since = detail.startedBefore, range.start <= detail.bounds.start else { return name }
-        return "\(name), at work since \(Tokens.timeOfDayOnly(since))"
+        }.map(\.tool))
+        guard !tools.isEmpty else { return "Agent" }
+        return tools.map { tool in
+            guard range.start <= detail.bounds.start, let since = detail.startedBefore[tool] else { return tool.name }
+            return "\(tool.name), at work since \(Tokens.timeOfDayOnly(since))"
+        }.joined(separator: tools.count > 1 && !detail.startedBefore.isEmpty ? "; " : ", ")
     }
 
     private var spoken: String {

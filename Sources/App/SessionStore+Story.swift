@@ -49,8 +49,12 @@ extension SessionStore {
             isPaused: running != nil && isPaused, isHandedOff: running != nil && engine.isHandedOff,
             runningAgentStarts: running?.agentSpans?.map(\.start) ?? [])
         return agentTimelineCache.read(key) {
-            var activity = (model?.storyAgentIntervals(in: bounds).map(AgentTimeline.Activity.recorded) ?? [])
-                + outsideStarts
+            let recorded = model?.storyAgentIntervals(in: bounds) ?? []
+            // A run that came in with the day began on the one before it.
+            let earlier = recorded.contains { $0.start <= bounds.start.addingTimeInterval(1) }
+                ? model?.storyAgentIntervals(in: DateInterval(start: bounds.start.addingTimeInterval(-12 * 3_600),
+                                                              end: bounds.start)) ?? [] : []
+            var activity = recorded.map(AgentTimeline.Activity.recorded) + outsideStarts
             activity += working.map {
                 AgentTimeline.Activity(tool: .init(adapterID: $0.adapterID), kind: .working,
                                        start: $0.workingSince, end: nil, ongoing: true)
@@ -98,7 +102,8 @@ extension SessionStore {
                        worked: running.workSeconds(in: window, now: moment), pauses: running.pausedSpans,
                        lane: running.agentSpans ?? [], live: true)
             }
-            return AgentTimeline.day(in: bounds, sessions: sessions, activity: activity)
+            return AgentTimeline.day(in: bounds, sessions: sessions, activity: activity,
+                                     earlier: earlier.map(AgentTimeline.Activity.recorded))
         }
     }
 

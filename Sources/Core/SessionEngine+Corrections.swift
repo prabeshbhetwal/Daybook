@@ -251,6 +251,7 @@ extension SessionEngine {
             result.departureAppBundleID = departureApp
         }
         result.awayReturnedAt = awayReturnedAt
+        result.closedAbsence = closedAbsence
         result.workBeforePendingAway = workBeforePendingAway
         result.activeRecordID = activeRecordID
         result.activeDetectedApp = store.isUsageTrackingEnabled ? activeDetectedApp : nil

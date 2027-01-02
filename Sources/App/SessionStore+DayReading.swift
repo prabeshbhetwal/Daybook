@@ -130,7 +130,7 @@ extension SessionStore {
             let work = group.lanes.flatMap(\.work)
             all += work
             tools.formUnion(group.lanes.filter { !$0.work.isEmpty }.map(\.tool))
-            if group.whileAway { away += work }
+            away += group.awayWork
         }
         func seconds(_ ranges: [DateInterval]) -> TimeInterval {
             AgentLane.merged(ranges).reduce(0) { $0 + $1.duration }

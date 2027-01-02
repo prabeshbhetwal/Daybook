@@ -24,11 +24,15 @@ extension SessionEngine {
         case .paused: emits = transitionFromPaused(on: event)
         case .awaitingUserDecision: emits = transitionFromAwaitingDecision(on: event)
         }
+        let closedBefore = closedAbsence
         noteClosedAbsence(after: previous)
-        guard let emits else { return }
-        forceEmit = emits
+        guard let emits else {
+            if closedAbsence != closedBefore { persist() }
+            return
+        }
         let closedAbsenceQuestion = askAboutClosedAbsence(on: event)
-        if closedAbsenceQuestion != nil { forceEmit = true }
+        // A relaunch must not ask again, or forget to.
+        forceEmit = emits || closedAbsence != closedBefore
         // Anything that stops the clock, or takes the person from the Mac
         // (a lock, a real machine sleep), ends a hand-off where it happened.
         // Display dimming alone leaves a declared cloud hand-off running.

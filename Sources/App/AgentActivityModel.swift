@@ -795,21 +795,23 @@ final class AgentActivityModel: ObservableObject {
         if t3Working && !trackedT3Turns {
             extendOutsideRun(AgentAdapterRegistry.t3CodeID, name: "T3 Code", to: moment)
         }
-        let toolAtWork = t3Working || unreadT3Turns || (engine.latestWorkingObservation.map {
+        let toolAtWork = t3Working || (engine.latestWorkingObservation.map {
             (0...AgentPresence.window).contains(moment.timeIntervalSince($0))
         } ?? false)
         if let ping, ping >= since,
            (0...AgentPresence.window).contains(moment.timeIntervalSince(ping)), !toolAtWork {
-            extendOutsideRun(Self.pingAdapterID, name: "Agent", to: ping)
+            // While a T3 Code turn cannot be read the ping may be that turn's, so
+            // it is not filed until the next reading says.
+            extendOutsideRun(Self.pingAdapterID, name: "Agent", to: ping, filing: !unreadT3Turns)
         }
     }
 
-    private func extendOutsideRun(_ id: String, name: String, to signal: Date) {
+    private func extendOutsideRun(_ id: String, name: String, to signal: Date, filing: Bool = true) {
         if var run = outsideRuns[id], signal.timeIntervalSince(run.last) <= AgentPresence.window {
             guard signal > run.last else { return }
             let cal = calendar()
             let previousMinute = cal.dateInterval(of: .minute, for: run.last)?.start
-            if signal.timeIntervalSince(run.start) >= 5 * 60 {
+            if filing, signal.timeIntervalSince(run.start) >= 5 * 60 {
                 var checkpoint = run
                 checkpoint.last = signal
                 engine.record(interval(of: checkpoint, id: id))
@@ -1022,8 +1024,13 @@ final class AgentActivityModel: ObservableObject {
                         lastConfirmed: max(moment, start))
                     // A simple ping from this turn can arrive before the first
                     // reading of it. It is the same work, under its real name.
-                    if let began = turn.startedAt, let ping = outsideRuns[Self.pingAdapterID], ping.start >= began {
+                    // What came before the time this turn is given stays.
+                    if let began = turn.startedAt, var ping = outsideRuns[Self.pingAdapterID], ping.start >= began {
                         outsideRuns[Self.pingAdapterID] = nil
+                        ping.last = min(ping.last, start)
+                        if ping.last > ping.start {
+                            engine.record(interval(of: ping, id: Self.pingAdapterID))
+                        }
                     }
                     evidenceChanged = true
                 }
@@ -1055,13 +1062,14 @@ final class AgentActivityModel: ObservableObject {
         }
     }
 
-    /// A turn missing from the last answer began after it, so T3 Code's own
-    /// start time can be believed back to there. Without a recent answer the
-    /// Mac may have slept in between, and only the time from now is known.
+    /// A turn that began after the last answer can be believed back to its
+    /// own start. An older one missing from that answer was waiting for the
+    /// person, and only the time from now is known, as it is without a recent
+    /// answer, when the Mac may have slept in between.
     private func firstSeenStart(of turn: T3AgentPresenceReader.ActiveTurn, at moment: Date) -> Date {
-        guard let began = turn.startedAt, let last = t3LastReading,
+        guard let began = turn.startedAt, let last = t3LastReading, began > last,
               (0...t3UnreadLimit).contains(moment.timeIntervalSince(last)) else { return moment }
-        return min(moment, max(began, last))
+        return min(moment, began)
     }
 
     /// Keep confirmed work even if a later poll fails or the Mac sleeps.

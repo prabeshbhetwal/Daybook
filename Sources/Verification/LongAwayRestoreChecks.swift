@@ -367,10 +367,16 @@ enum LongAwayRestoreChecks {
             return ["a refused end changed the stretch: \(f.engine.state), \(f.engine.elapsed)s"]
         }
         f.journalFailure = nil
+        var asked: [AwayDecisionReceipt] = []
+        f.engine.onClosedAbsenceEnded = { asked.append($0) }
         guard f.engine.retryLongAwayTransition(result.request).outcome.applied, f.engine.state == .idle,
               let record = f.engine.archive.records.first(where: { $0.start == successor }),
               record.end == left, close(record.workSeconds, 600) else {
             return ["Retry did not end the stretch where it was left"]
+        }
+        f.at(60, .idleObserved(seconds: 0))
+        guard asked.map(\.range) == [DateInterval(start: left, end: f.time)] else {
+            return ["the absence was not asked about once its end was saved, got \(asked.map(\.range))"]
         }
         return []
     }

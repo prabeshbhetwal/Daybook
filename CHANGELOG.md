@@ -3,10 +3,17 @@
 All notable user-facing changes to Daybook are documented here.
 This file drives both GitHub Release notes and in-app update descriptions.
 
-## [1.21.0] - 2027-01-02
+## [1.21.0] - 2027-01-03
 
 ### What's New
 - After each update, Daybook shows what changed, with every earlier version underneath. Open it again from Settings › About & Updates or the Help menu.
+
+### Agents while you are away
+- Everything your coding agents did while you were away is now one **Agent session** on the timeline, with a row for each agent. It never counts toward your focus time or goals.
+- Work that runs in T3 Code shows the agent doing it: Claude Code, Codex or Antigravity.
+- Agent time stays complete when T3 Code is busy and slow to answer.
+- **Your day so far** says how long your agents worked, and how much of that was while you were away.
+- If a session ended because you were away too long, Daybook asks what you were doing when you return. Choose Later and the question waits on that day.
 
 ### Your calendar at work
 - A meeting held while you were away is the first answer offered. One tap records it.

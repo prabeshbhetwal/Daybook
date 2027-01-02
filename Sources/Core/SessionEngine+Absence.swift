@@ -117,17 +117,29 @@ extension SessionEngine {
 
     /// Remembers an absence that has just ended a session, to ask about on the
     /// return. `before` is what the session was doing: one the person stopped
-    /// themselves, with Pause, Step Away or a break, already said why.
+    /// themselves, with Pause, Step Away or a break, already said why. A
+    /// refused save leaves the session in an away pause, so what it was doing
+    /// is kept for the attempt that succeeds.
     func noteClosedAbsence(after before: SessionState) {
-        guard let result = lastLongAwayTransition, result.outcome.applied,
-              result.request.intent == .endOnly, let left = result.leftAt else { return }
+        guard let result = lastLongAwayTransition, result.request.intent == .endOnly,
+              let left = result.leftAt else { return }
+        let absence = ClosedAbsence(left: left, name: result.request.name, workType: result.request.workType,
+                                    threadID: result.request.threadID, sessionStart: result.request.sessionStart)
+        let unexplained: Bool
         switch before {
         case .running, .awaitingUserDecision, .paused(.idle), .paused(.systemSleep), .paused(.watching):
-            closedAbsence = ClosedAbsence(left: left, name: result.request.name, workType: result.request.workType,
-                                          threadID: result.request.threadID, sessionStart: result.request.sessionStart)
+            unexplained = true
         case .idle, .paused:
-            closedAbsence = nil
+            unexplained = refusedAbsence == absence
         }
+        refusedAbsence = unexplained && !result.outcome.applied ? absence : nil
+        if result.outcome.applied { closedAbsence = unexplained ? absence : nil }
+    }
+
+    /// Whether the person is still to be asked about the absence that ended
+    /// their last session. A long one will not be asked about at all.
+    var awaitsReturn: Bool {
+        closedAbsence.map { interval(from: $0.left) < FocusConstants.defaultLongAwayCap } ?? false
     }
 
     /// Files the question about an absence that ended its session, at the
@@ -135,16 +147,24 @@ extension SessionEngine {
     /// there is nothing to ask, and one as long as a night explains itself.
     /// Whatever has been recorded since keeps its time.
     func askAboutClosedAbsence(on event: SessionEvent) -> AwayDecisionReceipt? {
-        guard let absence = closedAbsence, case .idleObserved(let seconds) = event,
-              seconds < FocusConstants.awayDebounce, awayInterval == nil else { return nil }
+        guard var absence = closedAbsence, case .idleObserved(let seconds) = event else { return nil }
+        let lastInput = now().addingTimeInterval(-max(0, seconds))
+        // No input since Daybook was closed: the absence simply went on.
+        if let seen = absence.lastSeen, lastInput <= seen {
+            absence.lastSeen = nil
+            closedAbsence = absence
+        }
+        guard seconds < FocusConstants.awayDebounce, awayInterval == nil else { return nil }
         closedAbsence = nil
-        var back = now().addingTimeInterval(-max(0, seconds))
+        guard lastInput.timeIntervalSince(absence.left) < FocusConstants.defaultLongAwayCap else { return nil }
+        // Input while Daybook was closed: when they came back is not known, so
+        // only the part it saw is asked about.
+        var back = min(lastInput, absence.lastSeen ?? lastInput)
         if state != .idle { back = min(back, sessionStartDate) }
         if let next = archive.records.filter({ $0.end > absence.left && $0.start < back }).map(\.start).min() {
             back = min(back, next)
         }
-        let length = back.timeIntervalSince(absence.left)
-        guard length >= breakThreshold, length < FocusConstants.defaultLongAwayCap else { return nil }
+        guard back.timeIntervalSince(absence.left) >= breakThreshold else { return nil }
         let receipt = AwayDecisionReceipt(id: UUID(), range: DateInterval(start: absence.left, end: back),
             name: absence.name, workType: absence.workType, threadID: absence.threadID,
             sessionStart: absence.sessionStart, decision: nil, insertedRecord: nil, creditedSeconds: 0)
@@ -263,7 +283,9 @@ extension SessionEngine {
             lastLongAwayTransition = result
             return result
         }
+        let before = state
         let result = completeLongAway(intent: request.intent)
+        noteClosedAbsence(after: before)
         persist()
         onStateChanged?(state)
         return result

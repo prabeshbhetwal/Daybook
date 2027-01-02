@@ -117,6 +117,10 @@ extension SessionEngine {
         // From the preference snapshot itself: a correction checkpoint is not
         // where refused rests are kept, and one already saved is skipped by id.
         pendingRests = original.pendingRests ?? []
+        // From the preference snapshot too: a checkpoint can be older than it.
+        closedAbsence = original.closedAbsence
+        closedAbsence?.lastSeen = original.closedAbsence?.lastSeen ?? original.savedAt
+        refusedAbsence = nil
         pendingDecisionID = nil
         workBeforePendingAway = nil
         awayInterval = nil

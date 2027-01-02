@@ -161,12 +161,15 @@ struct LongAwayTransitionResult: Equatable {
 
 /// A session that ended by itself because the person had gone, kept until they
 /// are back to say what the time was.
-struct ClosedAbsence: Equatable {
+struct ClosedAbsence: Codable, Equatable {
     let left: Date
     let name: String
     let workType: WorkType
     let threadID: UUID
     let sessionStart: Date
+    /// Set when Daybook was closed during it: the last moment it was known to
+    /// go on.
+    var lastSeen: Date? = nil
 }
 
 enum UserDecision: String, Codable, Equatable, CaseIterable {
@@ -577,6 +580,9 @@ struct PersistedState: Codable, Equatable {
     /// How the live stretch began. Nil in snapshots written before it existed;
     /// the engine then reads it from `isAuto` and the rule action.
     var provenance: SessionProvenance? = nil
+    /// An absence that ended its session and has not been asked about yet.
+    /// Nil in snapshots written before it was kept.
+    var closedAbsence: ClosedAbsence? = nil
 }
 
 extension PersistedState {

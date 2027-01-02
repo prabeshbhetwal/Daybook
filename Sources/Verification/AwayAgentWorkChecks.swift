@@ -10,6 +10,7 @@ enum AwayAgentWorkChecks: CheckSuite {
     private static let connectionTests: [(String, () -> [String])] = [
         ("T3 Code work keeps its time across failed reads, under the tool that did it", failedReadsKeepTime),
         ("A T3 Code run that stopped during failed reads adds only confirmed time", stoppedRunAddsNothing),
+        ("Agent time T3 Code cannot vouch for is left out, and other agents keep theirs", unsupportedTime),
     ]
     #endif
 
@@ -20,6 +21,8 @@ enum AwayAgentWorkChecks: CheckSuite {
         ("An absence that ended its session is asked about on the return", askedOnReturn),
         ("A long absence that explains itself is not asked about", explainedAbsences),
         ("The late question stops where new work began and can be answered", answeredLate),
+        ("The late question survives a quit and a save that failed at first", askedAfterSetbacks),
+        ("Time Daybook was not recording is not time away", unrecordedIsNotAway),
     ]
 
     private static let base = SelfTest.base
@@ -55,6 +58,54 @@ enum AwayAgentWorkChecks: CheckSuite {
         AgentLane.merged(intervals.map { DateInterval(start: $0.start, end: $0.end) }).reduce(0) { $0 + $1.duration }
     }
 
+    /// A minute at a time with T3 Code unreadable, as the ticker sees it.
+    @MainActor private static func failReads(_ model: AgentActivityModel, _ clock: TestClock, minutes: Int) {
+        for minute in 1...minutes {
+            clock.advance(60)
+            model.applyT3Snapshot(.unavailable, at: clock.value)
+            model.tick(step: minute * 60)
+        }
+    }
+
+    private static func unsupportedTime() -> [String] {
+        var problems: [String] = []
+        let turn = T3AgentPresenceReader.ActiveTurn(id: "one", workspacePath: nil, driver: "codex",
+                                                    startedAt: base.addingTimeInterval(-60))
+        let long = saved { model, clock in
+            model.applyT3Snapshot(.active([turn]), at: clock.value)
+            clock.advance(5)
+            model.applyT3Snapshot(.active([turn]), at: clock.value)
+            failReads(model, clock, minutes: 31)
+            model.applyT3Snapshot(.active([turn]), at: clock.value)
+            clock.advance(5)
+            model.applyT3Snapshot(.idle, at: clock.value)
+        }
+        SelfTest.expectClose(seconds(long), 5, "past half an hour the gap is not filled", &problems)
+        let waited = saved { model, clock in
+            // Waiting for an approval, so not at work in the last answer.
+            model.applyT3Snapshot(.idle, at: clock.value)
+            failReads(model, clock, minutes: 20)
+            model.applyT3Snapshot(.active([turn]), at: clock.value)
+            clock.advance(5)
+            model.applyT3Snapshot(.active([turn]), at: clock.value)
+            model.applyT3Snapshot(.idle, at: clock.value)
+        }
+        SelfTest.expectClose(seconds(waited), 5, "a turn that was waiting is not given the wait", &problems)
+        let other = saved { model, clock in
+            model.noteWorkOutsideSession(ping: nil, t3Working: false, recording: true, at: clock.value)
+            model.applyT3Snapshot(.active([turn]), at: clock.value)
+            failReads(model, clock, minutes: 40)
+            for _ in 1...4 {
+                clock.advance(60)
+                model.noteWorkOutsideSession(ping: clock.value, t3Working: false, recording: true, at: clock.value)
+            }
+            model.applyT3Snapshot(.active([turn]), at: clock.value)
+        }
+        SelfTest.expectClose(seconds(other.filter { $0.adapterID == AgentActivityModel.pingAdapterID }), 180,
+                             "a terminal agent at work meanwhile keeps its time", &problems)
+        return problems
+    }
+
     private static func failedReadsKeepTime() -> [String] {
         var problems: [String] = []
         let intervals = saved { model, clock in
@@ -64,10 +115,9 @@ enum AwayAgentWorkChecks: CheckSuite {
             let turn = T3AgentPresenceReader.ActiveTurn(id: "one", workspacePath: nil, driver: "claudeAgent",
                                                         startedAt: clock.value.addingTimeInterval(-20))
             model.applyT3Snapshot(.active([turn]), at: clock.value)
-            for _ in 1...20 {
-                clock.advance(60)
-                model.applyT3Snapshot(.unavailable, at: clock.value)
-            }
+            failReads(model, clock, minutes: 20)
+            expect(model.storyOutsideStarts.isEmpty && !model.hasOpenOutsideAgentWork,
+                   "the run is set aside once it cannot be confirmed", &problems)
             expect(model.workingItems.isEmpty, "a run nobody can confirm is not shown as live", &problems)
             clock.advance(60)
             model.applyT3Snapshot(.active([turn]), at: clock.value)
@@ -87,10 +137,7 @@ enum AwayAgentWorkChecks: CheckSuite {
             model.applyT3Snapshot(.active([turn]), at: clock.value)
             clock.advance(5)
             model.applyT3Snapshot(.active([turn]), at: clock.value)
-            for _ in 1...20 {
-                clock.advance(60)
-                model.applyT3Snapshot(.unavailable, at: clock.value)
-            }
+            failReads(model, clock, minutes: 20)
             model.applyT3Snapshot(.idle, at: clock.value)
         }
         SelfTest.expectClose(seconds(intervals), 5, "only the confirmed seconds are saved", &problems)
@@ -112,6 +159,11 @@ enum AwayAgentWorkChecks: CheckSuite {
         expect(session.tools.map(\.adapterID).sorted() == ["antigravity", "claude-code", "codex-cli"],
                "each tool keeps its lane, got \(session.tools)", &problems)
         expect(!other.whileAway && other.storyPurpose == .coding, "work beside the absence keeps its own row", &problems)
+        let partly = AgentTimeline.gathering(AgentTimeline.groups(AgentTimeline.runs([
+            work("codex-cli", 0, 60), work("claude-code", 100, 200),
+        ])), whileAway: [span(10, 50), span(180, 220)])
+        expect(partly.map(\.whileAway) == [true, false] && partly.map(\.awayWork) == [[span(10, 50)], [span(180, 200)]],
+               "only the time inside an absence is time away, got \(partly.map(\.awayWork))", &problems)
         let alone = AgentTimeline.gathering([other], whileAway: [span(190, 220)])
         expect(alone.first?.whileAway == true && alone.first?.storyPurpose == nil,
                "one tool on its own is an Agent session too", &problems)
@@ -138,11 +190,18 @@ enum AwayAgentWorkChecks: CheckSuite {
         let day = AgentTimeline.day(in: span(0, 200), sessions: [carried, fresh], activity: [
             work("codex-cli", 10, 30), work("codex-cli", 30, 60), work("claude-code", 105, 110),
         ])
-        expect(day.sessions[carried.id]?.startedBefore == at(10),
+        let codex = AgentTimeline.Tool(adapterID: "codex-cli")
+        expect(day.sessions[carried.id]?.startedBefore == [codex: at(10)],
                "a run saved in pieces began at its first, got \(String(describing: day.sessions[carried.id]?.startedBefore))",
                &problems)
-        expect(day.sessions[fresh.id] != nil && day.sessions[fresh.id]?.startedBefore == nil,
+        expect(day.sessions[fresh.id]?.startedBefore.isEmpty == true,
                "work that began inside the session says nothing", &problems)
+        let early = session(0, 40)
+        let next = AgentTimeline.day(in: span(0, 200), sessions: [early], activity: [work("codex-cli", -5, 20)],
+                                     earlier: [work("codex-cli", -30, -5)])
+        expect(next.sessions[early.id]?.startedBefore == [codex: at(-30)],
+               "a run from before midnight keeps its start, got \(String(describing: next.sessions[early.id]?.startedBefore))",
+               &problems)
         return problems
     }
 
@@ -245,6 +304,82 @@ enum AwayAgentWorkChecks: CheckSuite {
                "the answer is recorded as a break over the absence, got \(String(describing: dinner))", &problems)
         expect(engine.state == .running, "the new session goes on, got \(engine.state)", &problems)
         SelfTest.expectClose(engine.elapsed, 120, "the new session keeps its own time", &problems)
+        let other = TestClock(base)
+        let (later, again) = working(other)
+        goQuiet(later, other, for: 2 * 3_600)
+        expect(later.awaitsReturn, "the return is still watched for after the session ends", &problems)
+        later.transition(on: .idleObserved(seconds: 0))
+        expect(!later.awaitsReturn, "and no longer once it is asked about", &problems)
+        guard let question = again.receipts.first else { return problems + ["the second absence was not asked about"] }
+        let logged = SessionRecord(name: "Call", workType: .deepWork, start: question.range.start.addingTimeInterval(600),
+                                   end: question.range.start.addingTimeInterval(1_200), workSeconds: 600)
+        expect(later.archive.append(logged) == nil, "the fixture could not log a call", &problems)
+        expect(!later.reviseAwayDecision(.mergeTime, expectedID: question.id)
+               && later.archive.records.count == 2,
+               "time recorded since is not counted twice, got \(later.archive.records.map(\.name))", &problems)
+        expect(later.reviseAwayDecision(.continueSession, expectedID: question.id),
+               "the absence can still be left uncounted", &problems)
         return problems
+    }
+
+    /// Daybook closed and opened again, on the same saved state.
+    private static func reopened(_ engine: SessionEngine, _ clock: TestClock, _ asked: Asked) -> SessionEngine? {
+        let next = SessionEngine(store: engine.store, archive: engine.archive,
+                                 ownBundleID: FocusConstants.bundleIdentifier, schedulesDwell: false,
+                                 now: { clock.value })
+        guard let saved = next.launchSnapshot() else { return nil }
+        next.restore(from: saved)
+        next.onClosedAbsenceEnded = { asked.receipts.append($0) }
+        return next
+    }
+
+    private static func askedAfterSetbacks() -> [String] {
+        var problems: [String] = []
+        // Input an hour after the quit, with Daybook closed, or only now.
+        for cameBackEarly in [false, true] {
+            let clock = TestClock(base)
+            let (engine, asked) = working(clock)
+            let left = clock.value
+            goQuiet(engine, clock, for: 3_600)
+            let seen = clock.value
+            clock.advance(3_600)
+            guard let next = reopened(engine, clock, asked) else { return problems + ["nothing was saved"] }
+            next.transition(on: .idleObserved(seconds: cameBackEarly ? 1_800 : 7_200))
+            expect(asked.receipts.isEmpty, "nobody is asked while away", &problems)
+            clock.advance(60)
+            next.transition(on: .idleObserved(seconds: 0))
+            let end = cameBackEarly ? seen : clock.value
+            expect(asked.receipts.map(\.range) == [DateInterval(start: left, end: end)],
+                   "early \(cameBackEarly): asked up to what is known, got \(asked.receipts.map(\.range))", &problems)
+            guard let again = reopened(next, clock, asked) else { return problems + ["nothing was saved again"] }
+            again.transition(on: .idleObserved(seconds: 0))
+            expect(asked.receipts.count == 1, "early \(cameBackEarly): a second launch does not ask again", &problems)
+        }
+        // A night is not asked about in the morning, however early Daybook closed.
+        let clock = TestClock(base)
+        let (engine, asked) = working(clock)
+        goQuiet(engine, clock, for: 3_600)
+        clock.advance(9 * 3_600)
+        let morning = reopened(engine, clock, asked)
+        morning?.transition(on: .idleObserved(seconds: 0))
+        expect(morning != nil && asked.receipts.isEmpty, "a night explains itself after a quit too", &problems)
+        return problems
+    }
+
+    private static func unrecordedIsNotAway() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let fixture = FixtureFactory.busyAgentTimeline()
+            defer { FixtureFactory.cleanUp() }
+            let day = fixture.store.storyDayProjection(on: fixture.store.now())
+            let groups = day.chronology.compactMap { item -> AgentTimeline.Group? in
+                if case .moment(.agent(let group)) = item { return group }
+                return nil
+            }
+            expect(!groups.isEmpty && !groups.contains(where: \.whileAway),
+                   "agent work in unrecorded time is not called time away", &problems)
+            expect(SessionStore.agentsAwayLine(day) == nil, "and the day does not say it was", &problems)
+            return problems
+        }
     }
 }

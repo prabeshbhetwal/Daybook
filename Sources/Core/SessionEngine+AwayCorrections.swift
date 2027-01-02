@@ -158,6 +158,10 @@ extension SessionEngine {
         if let error = validateDecisionEffects(record.map { [$0] } ?? []) {
             awayDecisionError = error; return false
         }
+        if let record, isRecordedElsewhere(record, besides: receipt) {
+            awayDecisionError = "Part of this time already has its own record, so it can't be counted again. Leave it uncounted, or change that record first."
+            return false
+        }
         receipt.decision = decision
         receipt.insertedRecord = record
         lastAwayDecision = receipt
@@ -167,6 +171,25 @@ extension SessionEngine {
         persist()
         onStateChanged?(state)
         return true
+    }
+
+    /// Whether other work or rest was recorded inside `record` since its
+    /// question was filed. The session the absence belongs to surrounds it, and
+    /// does not count as other.
+    private func isRecordedElsewhere(_ record: SessionRecord, besides receipt: AwayDecisionReceipt) -> Bool {
+        let wanted = [DateInterval(start: record.start, end: max(record.start, record.end))]
+        func overlaps(_ start: Date, _ end: Date, without pauses: [DateInterval]) -> Bool {
+            guard end > start, start < record.end, end > record.start else { return false }
+            let worked = AgentLane.subtracting(AgentLane.merged(pauses), from: [DateInterval(start: start, end: end)])
+            let free = AgentLane.subtracting(worked, from: wanted).reduce(0) { $0 + $1.duration }
+            return wanted[0].duration - free >= 1
+        }
+        if state != .idle, activeThreadID != receipt.threadID,
+           overlaps(sessionStartDate, now(), without: pausedSpans) { return true }
+        return archive.records.contains {
+            $0.id != record.id && $0.threadID != receipt.threadID
+                && overlaps($0.start, $0.end, without: $0.exactPausedSpans ?? [])
+        }
     }
 
     /// Time counted back into the session behind `receipt` began as that session

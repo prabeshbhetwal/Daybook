@@ -286,7 +286,7 @@ extension SessionStore {
         var moments = storyMoments(on: selectedDate, calendar: calendar,
                                   agentRuns: (agents ?? storyAgents(in: day).timeline).outside)
         keepStoryHoles(of: moments, on: day.start)
-        moments = gatheringAgentWork(in: moments, clipped: clipped)
+        moments = gatheringAgentWork(in: moments, of: day, calendar: calendar, clipped: clipped)
         var notices: [StoryTimelineItem] = []
         for receipt in engine.awayDecisions {
             // A saved meeting shows as its own session, with the time around it as it was.
@@ -413,15 +413,16 @@ extension SessionStore {
 
     /// One Agent session for everything agents did across one absence. Judged
     /// before an answer cuts the gap, so answering does not regroup the day.
-    private func gatheringAgentWork(in moments: [StoryMoment],
+    private func gatheringAgentWork(in moments: [StoryMoment], of day: DateInterval, calendar: Calendar,
                                     clipped: (DateInterval) -> DateInterval?) -> [StoryMoment] {
         var groups: [AgentTimeline.Group] = [], absences: [DateInterval] = [], others: [StoryMoment] = []
         for moment in moments {
             if case .agent(let group) = moment { groups.append(group); continue }
-            if case .unrecorded(let gap, _) = moment { absences.append(gap) }
+            if case .unrecorded(let gap, let reason) = moment, reason.saysNobodyHere { absences.append(gap) }
             others.append(moment)
         }
         guard !groups.isEmpty else { return moments }
+        absences += openAbsences(around: others, in: day, calendar: calendar)
         absences += engine.awayDecisions.compactMap { clipped($0.range) }
         if let range = engine.pendingAwayRange ?? pendingAwayRange,
            let pending = clipped(DateInterval(start: range.start, end: max(range.start, range.end))) {
@@ -429,6 +430,41 @@ extension SessionStore {
         }
         let gathered = AgentTimeline.gathering(groups, whileAway: AgentLane.merged(absences))
         return others + gathered.map(StoryMoment.agent)
+    }
+
+    /// The absences a day's gaps leave out, which need the Mac in use on both
+    /// sides: a night, before and after midnight, and one that goes on now.
+    private func openAbsences(around moments: [StoryMoment], in day: DateInterval, calendar: Calendar) -> [DateInterval] {
+        let used = moments.filter {
+            switch $0 {
+            case .entry, .appUse, .leisure: return true
+            case .unrecorded, .machine, .agent: return false
+            }
+        }
+        let close = min(day.end, now())
+        guard close > day.start else { return [] }
+        let events = (machineEventLog?.events ?? []).filter { $0.at < close }
+        let left: Set<MachineEvent.Kind> = [.systemSleep, .userSwitchedOut, .lock, .displaySleep]
+        let back: Set<MachineEvent.Kind> = [.wake, .userSwitchedIn, .unlock, .displayWake, .macStarted]
+        /// Away by the last thing the Mac did since `start`, or, when it did
+        /// nothing, by how the app in use then ended.
+        func isAway(at end: Date, since start: Date, sessionsOn date: Date) -> Bool {
+            if let last = events.last(where: { $0.at < end && $0.at >= start.addingTimeInterval(-2)
+                && (left.contains($0.kind) || back.contains($0.kind)) }) { return left.contains(last.kind) }
+            let ended = effectiveUsageSnapshot?.sessions(touching: date).max { $0.end < $1.end }
+            return ended.map { $0.endReason == .idle && abs($0.end.timeIntervalSince(start)) < 1 } ?? false
+        }
+        var result: [DateInterval] = []
+        let first = min(close, used.map(\.start).min() ?? close)
+        if first > day.start, let before = calendar.date(byAdding: .day, value: -1, to: day.start),
+           let lastUse = effectiveUsageSnapshot?.sessions(touching: before).map(\.end).max(), lastUse <= day.start,
+           isAway(at: day.start, since: lastUse, sessionsOn: before) {
+            result.append(DateInterval(start: day.start, end: first))
+        }
+        if let last = used.map(\.end).max(), last < close, isAway(at: close, since: last, sessionsOn: day.start) {
+            result.append(DateInterval(start: last, end: close))
+        }
+        return result
     }
 
     /// The rename a break's own row can undo: the last change made to the

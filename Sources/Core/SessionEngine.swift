@@ -157,6 +157,8 @@ final class SessionEngine {
     var lastLongAwayTransition: LongAwayTransitionResult?
     /// The absence that ended the last session, while it goes on.
     var closedAbsence: ClosedAbsence?
+    /// The same while the archive refuses to save that session's end.
+    var refusedAbsence: ClosedAbsence?
     var decisionHistoryRevision: Int { correctionGeneration }
     var fieldCorrections: [SessionStoreCorrectionState] {
         if decisionHistory.pendingAfterIsCommitted(in: archive), let pending = decisionHistory.document.pending {

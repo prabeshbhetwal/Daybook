@@ -51,7 +51,7 @@ final class AwayPrompter {
                     } else {
                         self.refreshVisiblePrompt()
                     }
-                } else if self.filedQuestion == nil {
+                } else if !self.holdsFiledQuestion {
                     self.memory.cleared()
                     self.dismiss()
                 }
@@ -85,13 +85,24 @@ final class AwayPrompter {
         playHaptic(.awayQuestion)
     }
 
-    private var filedQuestion: AwayDecisionReceipt? {
-        filedID.flatMap { store.engine.awayDecision(id: $0) }.flatMap { $0.isResolved ? nil : $0 }
+    /// Whether the card still has something to do for its filed question. An
+    /// answer can be in the history with its journal still to finish, and its
+    /// Retry is on this card.
+    private var holdsFiledQuestion: Bool {
+        guard let filedID else { return false }
+        return store.engine.awayDecision(id: filedID)?.isResolved == false || ownsRetry(filedID)
+    }
+
+    /// Another change can have failed since, and its retry is not this answer.
+    private func ownsRetry(_ id: UUID) -> Bool {
+        guard store.correctionError != nil,
+              case .awayDecision(_, _, _, let owner, _)? = store.correctionRetry else { return false }
+        return owner == id
     }
 
     private func refreshVisiblePrompt() {
         // Answered from the story while the card was up.
-        if filedID != nil, filedQuestion == nil { return dismiss() }
+        if filedID != nil, !holdsFiledQuestion { return dismiss() }
         guard !isPreview, presentedTier != nil, store.pendingAway != nil else { return }
         let context = store.awayAnswerContext
         let error = store.pendingAwaySaveError
@@ -151,7 +162,11 @@ final class AwayPrompter {
     }
 
     private func retry() {
-        if filedQuestion != nil {
+        if let filedID {
+            guard ownsRetry(filedID) else {
+                showError("Choose an answer again. The previous retry no longer belongs to this question.")
+                return
+            }
             _ = finish(store.retryLastCorrection())
             return
         }
