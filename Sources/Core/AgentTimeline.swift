@@ -182,6 +182,8 @@ enum AgentTimeline {
     struct Day: Equatable {
         var sessions: [UUID: Participation] = [:]
         var outside: [Group] = []
+        /// The absences cut out of the sessions.
+        var absences: [DateInterval] = []
     }
 
     /// `earlier`: work before the day, for a run that came in with it.
@@ -204,6 +206,7 @@ enum AgentTimeline {
         }
         var remaining = visible
         var result = Day()
+        result.absences = absences
         // If old records overlap, assign connected-tool evidence to the
         // first stretch that displays it, so no row repeats another's time.
         for session in sessions.sorted(by: {

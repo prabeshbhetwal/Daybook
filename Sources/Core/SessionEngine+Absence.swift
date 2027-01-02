@@ -149,9 +149,12 @@ extension SessionEngine {
     }
 
     /// Whether the person is still to be asked about the absence that ended
-    /// their last session. A long one will not be asked about at all.
+    /// their last session, or is to be seen coming back from one whose end is
+    /// not saved yet. A long one will not be asked about at all.
     var awaitsReturn: Bool {
-        closedAbsence.map { $0.returned != nil || interval(from: $0.left) < FocusConstants.defaultLongAwayCap } ?? false
+        if let refusedAbsence, refusedAbsence.returned == nil,
+           interval(from: refusedAbsence.left) < FocusConstants.defaultLongAwayCap { return true }
+        return closedAbsence.map { $0.returned != nil || interval(from: $0.left) < FocusConstants.defaultLongAwayCap } ?? false
     }
 
     /// Files the question about an absence that ended its session, at the

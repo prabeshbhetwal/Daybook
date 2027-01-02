@@ -243,6 +243,7 @@ enum LongAwayRestoreChecks {
         for variant in ["quiet", "locked", "open"] {
             let f = Fixture(); defer { f.close() }
             guard f.asked() else { return problems + ["the lock did not raise the question"] }
+            let question = f.engine.pendingDecisionID
             f.time.addTimeInterval(300)
             let left = f.time
             switch variant {
@@ -257,10 +258,12 @@ enum LongAwayRestoreChecks {
                 f.time.addTimeInterval(cap)
             }
             let returned = f.time
+            // The sample that sees the return also asks about the second
+            // absence, so the first question is answered by its own name.
             // Seen by a sample or an unlock, the stretch has ended already and
             // its question is one to review; "open" is answered before either.
             let answered = variant == "open" ? f.engine.decide(.tookBreak, label: "dinner")
-                : f.engine.reviseAwayDecision(.tookBreak, label: "Dinner")
+                : f.engine.reviseAwayDecision(.tookBreak, label: "Dinner", expectedID: question)
             problems += f.spanning(DateInterval(start: left, end: returned)).map { "\(variant): " + $0 }
             if !answered || f.engine.awayDecisionError != nil {
                 problems.append("\(variant): the answer was refused: \(f.engine.awayDecisionError ?? "no error")")
@@ -391,12 +394,14 @@ enum LongAwayRestoreChecks {
             let left = f.time
             f.journalFailure = { "Terminal journal unavailable" }
             f.at(cap + 60, .awayEnded)
+            if !f.engine.awaitsReturn { problems.append("quits \(quits): nothing watches for the return") }
             f.at(10, .idleObserved(seconds: 0))
             let back = f.time
             f.at(2_700, .idleObserved(seconds: 0))
             guard f.engine.state == .paused(reason: .away) else {
                 return ["quits \(quits): the refused end did not stay paused, got \(f.engine.state)"]
             }
+            if f.engine.awaitsReturn { problems.append("quits \(quits): the return was not seen") }
             f.journalFailure = nil
             if quits { f.relaunch(after: 60) }
             var asked: [AwayDecisionReceipt] = []

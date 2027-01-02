@@ -70,10 +70,16 @@ extension SessionStore {
                                        start: $0.waitingSince, end: nil, ongoing: true)
             }
             var sessions: [AgentTimeline.Session] = []
+            // A lock or quiet too short to ask about was time away too.
+            func awayDuring(_ pauses: [DateInterval]?) -> [DateInterval] {
+                (pauses ?? []).filter { $0.duration >= AgentPresence.window && $0.end > bounds.start && $0.start < bounds.end }
+                    .flatMap { timeAway(from: $0.start, to: $0.end) }
+            }
             func append(id: UUID, start: Date, end: Date, worked: TimeInterval,
                         pauses: [DateInterval]?, lane: [AgentSpan], live: Bool) {
                 let from = max(start, bounds.start), to = min(end, bounds.end)
                 guard to >= from, worked > 0 || live else { return }
+                absences += awayDuring(pauses)
                 let edges = worked > 0
                     ? SessionDigest.activeBounds(start: from, end: to, pausedSpans: pauses, trimTrailing: !live)
                     : (start: from, end: to)

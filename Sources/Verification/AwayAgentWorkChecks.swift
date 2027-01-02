@@ -25,6 +25,7 @@ enum AwayAgentWorkChecks: CheckSuite {
         ("Time Daybook was not recording is not time away", unrecordedIsNotAway),
         ("Agent work in an absence inside a session is not the session's", absenceInsideSession),
         ("A lock ends at its unlock even when app use is not recorded", timeAwayFromEvents),
+        ("A lock inside a gap or a session is time away only while it lasts", lockedPartsOnly),
         ("Folded coding runs keep the part done while away", foldedRunsKeepAwayWork),
         ("The agent lane names every agent that worked in a stretch", laneNamesEveryAgent),
     ]
@@ -337,17 +338,20 @@ enum AwayAgentWorkChecks: CheckSuite {
                "time recorded since is not counted twice, got \(later.archive.records.map(\.name))", &problems)
         expect(later.reviseAwayDecision(.continueSession, expectedID: question.id),
                "the absence can still be left uncounted", &problems)
-        let third = TestClock(base)
-        let (resumed, more) = working(third)
-        goQuiet(resumed, third, for: 2 * 3_600)
-        resumed.transition(on: .idleObserved(seconds: 0))
-        guard let asked = more.receipts.first else { return problems + ["the third absence was not asked about"] }
-        let part = SessionRecord(name: asked.name, workType: .deepWork, start: asked.range.start.addingTimeInterval(600),
-                                 end: asked.range.start.addingTimeInterval(1_200), workSeconds: 600,
-                                 threadID: asked.threadID)
-        expect(resumed.archive.append(part) == nil, "the fixture could not log a later stretch", &problems)
-        expect(!resumed.reviseAwayDecision(.mergeTime, expectedID: asked.id),
-               "another stretch of the same session is not counted twice", &problems)
+        // Ten exact minutes, and fifteen somewhere inside twenty.
+        for (length, worked) in [(600.0, 600.0), (1_200, 900)] {
+            let third = TestClock(base)
+            let (resumed, more) = working(third)
+            goQuiet(resumed, third, for: 2 * 3_600)
+            resumed.transition(on: .idleObserved(seconds: 0))
+            guard let asked = more.receipts.first else { return problems + ["the third absence was not asked about"] }
+            let part = SessionRecord(name: asked.name, workType: .deepWork, start: asked.range.start.addingTimeInterval(600),
+                                     end: asked.range.start.addingTimeInterval(600 + length), workSeconds: worked,
+                                     threadID: asked.threadID)
+            expect(resumed.archive.append(part) == nil, "the fixture could not log a later stretch", &problems)
+            expect(!resumed.reviseAwayDecision(.mergeTime, expectedID: asked.id),
+                   "another stretch of the same session, \(worked)s of \(length)s, is not counted twice", &problems)
+        }
         return problems
     }
 
@@ -424,6 +428,42 @@ enum AwayAgentWorkChecks: CheckSuite {
         let none = SessionStore.timeAway(from: at(0), to: at(90), wentQuiet: false, events: [])
         expect(none.isEmpty, "nothing says anybody left, got \(none)", &problems)
         return problems
+    }
+
+    /// A gap with a lock in it is time away only while the lock lasted, and a
+    /// pause inside a session is when the Mac was locked through it.
+    private static func lockedPartsOnly() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            defer { FixtureFactory.cleanUp() }
+            func away(_ lock: Double, _ unlock: Double, pause: Bool = false) -> [DateInterval] {
+                let fixture = FixtureFactory.busyAgentTimeline()
+                let start = fixture.clock.value.addingTimeInterval(-(409 * 60 + 6))
+                let log = MachineEventLog(directory: FixtureFactory.scratchDirectory())
+                _ = log.append([MachineEvent(kind: .lock, at: start.addingTimeInterval(lock * 60)),
+                                MachineEvent(kind: .unlock, at: start.addingTimeInterval(unlock * 60))])
+                fixture.store.machineEventLog = log
+                if pause {
+                    let rest = DateInterval(start: start.addingTimeInterval(lock * 60), end: start.addingTimeInterval(unlock * 60))
+                    _ = fixture.store.engine.archive.append(SessionRecord(
+                        name: "Long stretch", workType: .deepWork, start: start.addingTimeInterval(61 * 60),
+                        end: start.addingTimeInterval(119 * 60), workSeconds: 58 * 60 - rest.duration, pausedSpans: [rest]))
+                }
+                fixture.store.refresh()
+                let day = fixture.store.storyDayProjection(on: fixture.store.now())
+                return day.chronology.flatMap { item -> [DateInterval] in
+                    if case .moment(.agent(let group)) = item { return group.awayWork }
+                    return []
+                }.map { DateInterval(start: base.addingTimeInterval($0.start.timeIntervalSince(start)), duration: $0.duration) }
+            }
+            let before = away(62, 72)
+            expect(before.isEmpty, "work after the unlock is not time away, got \(before)", &problems)
+            let during = away(80, 110)
+            expect(during == [span(85, 107)], "work behind the lock is, got \(during)", &problems)
+            let inside = away(80, 110, pause: true)
+            expect(inside == [span(85, 107)], "and so is work behind a lock inside a session, got \(inside)", &problems)
+            return problems
+        }
     }
 
     private static func foldedRunsKeepAwayWork() -> [String] {

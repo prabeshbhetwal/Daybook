@@ -284,10 +284,10 @@ extension SessionStore {
             let start = max(day.start, range.start), end = min(day.end, range.end)
             return end > start ? DateInterval(start: start, end: end) : nil
         }
-        var moments = storyMoments(on: selectedDate, calendar: calendar,
-                                  agentRuns: (agents ?? storyAgents(in: day).timeline).outside)
+        let agents = agents ?? storyAgents(in: day).timeline
+        var moments = storyMoments(on: selectedDate, calendar: calendar, agentRuns: agents.outside)
         keepStoryHoles(of: moments, on: day.start)
-        moments = gatheringAgentWork(in: moments, of: day, calendar: calendar, clipped: clipped)
+        moments = gatheringAgentWork(in: moments, of: day, during: agents.absences, calendar: calendar, clipped: clipped)
         var notices: [StoryTimelineItem] = []
         for receipt in engine.awayDecisions {
             // A saved meeting shows as its own session, with the time around it as it was.
@@ -414,12 +414,15 @@ extension SessionStore {
 
     /// One Agent session for everything agents did across one absence. Judged
     /// before an answer cuts the gap, so answering does not regroup the day.
-    private func gatheringAgentWork(in moments: [StoryMoment], of day: DateInterval, calendar: Calendar,
+    private func gatheringAgentWork(in moments: [StoryMoment], of day: DateInterval,
+                                    during pauses: [DateInterval], calendar: Calendar,
                                     clipped: (DateInterval) -> DateInterval?) -> [StoryMoment] {
-        var groups: [AgentTimeline.Group] = [], absences: [DateInterval] = [], others: [StoryMoment] = []
+        var groups: [AgentTimeline.Group] = [], absences = pauses, others: [StoryMoment] = []
         for moment in moments {
             if case .agent(let group) = moment { groups.append(group); continue }
-            if case .unrecorded(let gap, let reason) = moment, reason.saysNobodyHere { absences.append(gap) }
+            if case .unrecorded(let gap, let reason) = moment, reason.saysNobodyHere {
+                absences += timeAway(from: gap.start, to: gap.end, locked: reason == .locked)
+            }
             others.append(moment)
         }
         guard !groups.isEmpty else { return moments }
@@ -444,26 +447,28 @@ extension SessionStore {
         }
         let close = min(day.end, now())
         guard close > day.start else { return [] }
-        let events = (machineEventLog?.events ?? []).filter { $0.at < close }
-        /// Away from `start`, when the app in use then ended for want of input,
-        /// and from each lock or sleep, always until the Mac says the person is
-        /// back. Record app use can be off meanwhile.
-        func away(from start: Date, to end: Date, sessionsOn date: Date) -> [DateInterval] {
-            let ended = effectiveUsageSnapshot?.sessions(touching: date).max { $0.end < $1.end }
-            let wentQuiet = ended.map { $0.endReason == .idle && abs($0.end.timeIntervalSince(start)) < 1 } ?? false
-            return Self.timeAway(from: start, to: end, wentQuiet: wentQuiet, events: events)
-        }
         var result: [DateInterval] = []
         let first = min(close, used.map(\.start).min() ?? close)
         if first > day.start, let before = calendar.date(byAdding: .day, value: -1, to: day.start),
            let lastUse = effectiveUsageSnapshot?.sessions(touching: before).map(\.end).max(), lastUse <= day.start {
-            result += away(from: lastUse, to: first, sessionsOn: before).filter { $0.end > day.start }
+            result += timeAway(from: lastUse, to: first).filter { $0.end > day.start }
                 .map { DateInterval(start: max(day.start, $0.start), end: $0.end) }
         }
         if let last = used.map(\.end).max(), last < close {
-            result += away(from: last, to: close, sessionsOn: day.start)
+            result += timeAway(from: last, to: close)
         }
         return result
+    }
+
+    /// Away from `start`, when the Mac was `locked` or the app in use then
+    /// ended for want of input, and from each lock or sleep, always until the
+    /// Mac says the person is back. Record app use can be off meanwhile.
+    func timeAway(from start: Date, to end: Date, locked: Bool = false) -> [DateInterval] {
+        let wentQuiet = locked || effectiveUsageSnapshot?.sessions(touching: start.addingTimeInterval(-1)).contains {
+            $0.endReason == .idle && abs($0.end.timeIntervalSince(start)) < 1
+        } == true
+        let events = machineEventLog?.events(in: DateInterval(start: start.addingTimeInterval(-2), end: end)) ?? []
+        return Self.timeAway(from: start, to: end, wentQuiet: wentQuiet, events: events)
     }
 
     /// When nobody was at the Mac between two uses of it, by what it did. A

@@ -176,7 +176,8 @@ extension SessionEngine {
     /// Whether other work or rest was recorded inside `record` since its
     /// question was filed. The stretch the absence belongs to ends at it or
     /// surrounds it, and does not count as other. Another stretch of the same
-    /// session does, unless it cannot say where its pauses were.
+    /// session does; one that cannot say where its pauses were, by the work
+    /// that cannot all have been outside.
     private func isRecordedElsewhere(_ record: SessionRecord, besides receipt: AwayDecisionReceipt) -> Bool {
         let wanted = [DateInterval(start: record.start, end: max(record.start, record.end))]
         func overlaps(_ start: Date, _ end: Date, without pauses: [DateInterval]) -> Bool {
@@ -192,7 +193,10 @@ extension SessionEngine {
            overlaps(sessionStartDate, now(), without: pausedSpans) { return true }
         return archive.records.contains {
             guard $0.id != record.id, !isItsOwn($0.threadID, $0.start) else { return false }
-            if $0.threadID == receipt.threadID, $0.exactPausedSpans == nil, $0.workSeconds < $0.span - 1 { return false }
+            if $0.threadID == receipt.threadID, $0.exactPausedSpans == nil {
+                let shared = min($0.end, record.end).timeIntervalSince(max($0.start, record.start))
+                return shared > 0 && $0.workSeconds - ($0.span - shared) >= 1
+            }
             return overlaps($0.start, $0.end, without: $0.exactPausedSpans ?? [])
         }
     }
