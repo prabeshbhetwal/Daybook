@@ -18,7 +18,8 @@ extension SessionStore {
               calendarAccess.authorization.canReadEvents else {
             return false
         }
-        if beforeMeetingCard != nil || beforeMeetingSessionLine != nil || beforeMeetingMenuMinutes != nil {
+        if beforeMeetingCard != nil || beforeMeetingSessionLine != nil || beforeMeetingMenuMinutes != nil
+            || calendarGlance?.underWay != nil {
             return true
         }
         return BeforeMeeting.hasNearbyEvent(
@@ -37,11 +38,14 @@ extension SessionStore {
               let calendarAccess,
               calendarAccess.authorization.canReadEvents else {
             return beforeMeetingCard != nil || beforeMeetingSessionLine != nil || beforeMeetingMenuMinutes != nil
+                || calendarGlance != nil
         }
         let events = calendarAccess.events
         let excluded = engine.store.excludedCalendarIDs
         if BeforeMeeting.menuBarMinutes(events: events, now: moment, excludedCalendarIDs: excluded)
             != beforeMeetingMenuMinutes { return true }
+        if let glance = calendarGlance,
+           CalendarPlan.underWay(in: glance.meetings, at: moment) != glance.underWay { return true }
         let mode = currentBeforeMeetingMode
         if mode == .idle, !isAway, !isOnBreak, !hasUnresolvedAwayDecision {
             let liveMeeting = BeforeMeeting.nextMeeting(
@@ -150,16 +154,24 @@ extension SessionStore {
         let moment = moment ?? now()
         guard engine.store.useCalendar, let calendarAccess else {
             publishBeforeMeeting(card: nil, sessionLine: nil)
+            publishCalendarGlance(nil)
             return
         }
         calendarAccess.refreshIfNeeded(force: false)
         guard calendarAccess.authorization.canReadEvents else {
             publishBeforeMeeting(card: nil, sessionLine: nil)
+            publishCalendarGlance(nil)
             return
         }
 
         let events = calendarAccess.events
         let excluded = engine.store.excludedCalendarIDs
+        let tomorrow = periodCalendar.date(byAdding: .day, value: 1, to: moment)
+        publishCalendarGlance(CalendarPlan.glance(
+            events: events, excludedCalendarIDs: excluded, now: moment,
+            finishLine: isAfterFinishLine(at: moment) ? nil : finishLineDate(on: moment),
+            tomorrowFinishLine: tomorrow.flatMap { finishLineDate(on: $0) },
+            calendar: periodCalendar))
         let mode = currentBeforeMeetingMode
         // Whatever is going on, a break and Step Away included: those are when
         // a meeting is easiest to miss.
@@ -325,6 +337,10 @@ extension SessionStore {
         beforeMeetingHistoryCache = (revision, catalogue, day, timeZone, history)
         beforeMeetingHistoryBuildCount &+= 1
         return history
+    }
+
+    private func publishCalendarGlance(_ glance: CalendarGlance?) {
+        if calendarGlance != glance { calendarGlance = glance }
     }
 
     private func publishBeforeMeeting(card: BeforeMeetingCard?, sessionLine: String?, menuMinutes: Int? = nil) {

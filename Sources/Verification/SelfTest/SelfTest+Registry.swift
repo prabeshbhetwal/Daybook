@@ -367,6 +367,7 @@ extension SelfTest {
             + HistoryRowsPerformanceChecks.keyboardTests
             + BackgroundAgentAndSplitChecks.tests
             + CalendarPurposeChecks.tests
+            + CalendarPlanChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.
