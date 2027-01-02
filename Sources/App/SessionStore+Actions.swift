@@ -107,8 +107,10 @@ extension SessionStore {
 
     /// The meeting under way, unless it is the session already running.
     var startableMeeting: UpcomingMeeting? {
-        guard let meeting = calendarGlance?.underWay, !hasUnresolvedAwayDecision, !automationWaits || !isIdle else { return nil }
-        guard !isIdle else { return meeting }
+        // The engine, not the published mirror, which lands a moment after a start.
+        let idle = engine.state == .idle
+        guard let meeting = calendarGlance?.underWay, !hasUnresolvedAwayDecision, !automationWaits || !idle else { return nil }
+        guard !idle else { return meeting }
         let resolved = SessionNaming.resolve(name: meeting.title, workType: meetingWorkType)
         // A title that only names a category says no more than the session already does.
         if resolved.name.isEmpty, resolved.workType == activeWorkType { return nil }

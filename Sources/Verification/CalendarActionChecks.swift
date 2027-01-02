@@ -100,14 +100,17 @@ enum CalendarActionChecks: CheckSuite {
             let total = rig.engine.archive.records.reduce(0) { $0 + $1.workSeconds }
             expect(total == 3_000, "10 minutes of work and the meeting, the rest uncounted, got \(total)", &problems)
 
+            rig.store.usage = SelfTest.makeUsageArchive(rig.clock, sessions: [])
+            rig.store.setDashboardVisible(true)
             rig.store.refresh()
             let rows = rig.store.storyTimelineItems(on: rig.clock.value)
             let notices = rows.filter { if case .decision = $0 { return true } else { return false } }
             expect(notices.isEmpty, "the day shows an answer row beside the meeting's own session", &problems)
-            expect(rig.store.daySessions.contains {
-                if case .session(let session) = $0 { return session.name == "Design review" }
+            let listed = rows.filter {
+                if case .moment(.entry(.session(let session))) = $0 { return session.name == "Design review" }
                 return false
-            }, "the day does not list the meeting", &problems)
+            }
+            expect(listed.count == 1, "the day lists the meeting once, got \(listed.count) of \(rows.map(\.id))", &problems)
             return problems
         }
     }

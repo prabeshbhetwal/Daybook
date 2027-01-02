@@ -597,7 +597,7 @@ enum BeforeMeetingChecks: CheckSuite {
             let reader = AsyncFakeCalendarReader()
             reader.status = .fullAccess
             reader.honoursRange = true
-            // Far meeting (8 hours away, outside fetch horizon): ticker must stay OFF.
+            // Far meeting (8 hours away, outside Focus's horizon): ticker must stay OFF.
             reader.events = [
                 CalendarEvent(title: "Late sync",
                               start: clock.value.addingTimeInterval(8 * 3_600),
@@ -614,7 +614,7 @@ enum BeforeMeetingChecks: CheckSuite {
             store.attach(calendar: access)
             store.refresh()
 
-            expect(access.events.isEmpty, "the first read must not reach a meeting eight hours away", &problems)
+            expect(access.events.count == 1, "the first read must reach through tomorrow, for Day Review", &problems)
             expect(!store.hasScheduledTicker && store.beforeMeetingCard == nil,
                    "with recording off and no nearby meeting, existing ticker must stay off", &problems)
 
@@ -663,11 +663,16 @@ enum BeforeMeetingChecks: CheckSuite {
                    "card must count down with recording off, got \(String(describing: store.beforeMeetingCard?.headline))",
                    &problems)
 
-            // Advance 30m -> meeting starts -> card disappears on time!
+            // Advance 30m -> meeting starts -> card disappears on time, and the
+            // one-tap start takes its place for as long as the meeting lasts.
             clock.advance(30 * 60)
             store.runTick()
-            expect(store.beforeMeetingCard == nil && !store.hasScheduledTicker,
-                   "card must disappear as the meeting starts, and the ticker stop with nothing else near", &problems)
+            expect(store.beforeMeetingCard == nil && store.startableMeeting != nil && store.hasScheduledTicker,
+                   "card must disappear as the meeting starts, and the meeting be startable while it lasts", &problems)
+            clock.advance(30 * 60)
+            store.runTick()
+            expect(store.startableMeeting == nil && !store.hasScheduledTicker,
+                   "the ticker must stop as the meeting ends, with nothing else near", &problems)
 
             return problems
         }
