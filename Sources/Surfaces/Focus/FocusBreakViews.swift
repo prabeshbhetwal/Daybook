@@ -44,17 +44,21 @@ struct FocusTakeBreakMenu: View {
     /// The cup alone, for the window's bar.
     var compact = false
 
-    private var minutes: Int { Int((store.suggestedBreakLength / 60).rounded()) }
+    static func takeBreakDescription(length: TimeInterval) -> String {
+        let minutes = Int((length / 60).rounded())
+        return "Starts \(BreakChoice.startPhrase(minutes: minutes)) break"
+    }
 
     var body: some View {
         let _ = shortcuts
+        let description = Self.takeBreakDescription(length: store.takeBreakLength)
         HStack(spacing: Tokens.Space.xs) {
             FocusActionButton(title: "Take a Break", symbol: "cup.and.saucer", iconOnly: compact,
                               edged: !compact) {
                 store.startBreak()
             }
-            .help(shortcuts.tooltip("Starts \(BreakChoice.startPhrase(minutes: minutes)) break", for: .takeBreak))
-            .accessibilityHint("Starts \(BreakChoice.startPhrase(minutes: minutes)) break")
+            .help(shortcuts.tooltip(description, for: .takeBreak))
+            .accessibilityHint(description)
             Menu {
                 FocusBreakOptions(store: store)
             } label: {
@@ -85,17 +89,24 @@ struct FocusBreakOptions: View {
     @ObservedObject var store: SessionStore
 
     var body: some View {
+        let planned = store.takeBreakLength
         ForEach(BreakChoice.options, id: \.length) { option in
             Button {
                 store.startBreak(length: option.length)
             } label: {
-                if abs(option.length - store.suggestedBreakLength) < 1 {
+                if abs(option.length - planned) < 1 {
                     Label(option.title, systemImage: "checkmark")
                 } else {
                     Text(option.title)
                 }
             }
+            .disabled(!store.breakLengthFits(option.length))
             .accessibilityLabel(option.spoken)
+        }
+        if let note = store.breakMeetingNote {
+            Divider()
+            Button(note) {}
+                .disabled(true)
         }
         if let prompt = store.pendingBreakPrompt {
             Divider()

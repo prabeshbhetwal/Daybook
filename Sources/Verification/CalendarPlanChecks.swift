@@ -86,6 +86,11 @@ enum CalendarPlanChecks: CheckSuite {
         }
         expect(rounds(25, 5) == 2, "25, 5, 25 ends on time, got \(String(describing: rounds(25, 5)))", &problems)
         expect(rounds(25, 6) == 1 && rounds(60, 5) == 0, "a minute over does not fit", &problems)
+        let afternoon = UpcomingMeeting(title: "Review", start: ten.addingTimeInterval(150 * 60),
+                                        end: ten.addingTimeInterval(180 * 60))
+        expect(CalendarPlan.roundsThatFit(before: afternoon, from: ten, work: 1_500, rest: 300,
+                                          longRest: 900, every: 4) == 4,
+               "the long break after the fourth round leaves no time for a fifth", &problems)
         expect(CalendarPlan.roundsThatFit(before: nil, from: ten, work: 1_500, rest: 300) == nil,
                "no meeting, nothing to say", &problems)
         return problems

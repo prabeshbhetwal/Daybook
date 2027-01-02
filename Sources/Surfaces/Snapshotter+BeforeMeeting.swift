@@ -95,6 +95,12 @@ extension Snapshotter {
                                   end: now.addingTimeInterval(26 * 60), calendarID: workCalendar.id)], to: base)
             return base
 
+        case .beforeMeetingPomodoro:
+            base.engine.store.pomodoroPreset = .classic
+            attach([CalendarEvent(title: "Design review", start: now.addingTimeInterval(60 * 60),
+                                  end: now.addingTimeInterval(90 * 60), calendarID: workCalendar.id)], to: base)
+            return base
+
         default:
             return base
         }

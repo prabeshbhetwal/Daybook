@@ -36,36 +36,44 @@ struct PopoverPomodoroSection: View {
     private var inactiveBar: some View {
         let config = store.currentPomodoroConfig
         let workMinutes = PomodoroConfig.wholeMinutes(config.workLength)
-        return HStack(spacing: Tokens.Space.s) {
+        return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(spacing: Tokens.Space.s) {
-                Image(systemName: "timer")
-                    .font(Tokens.Typography.rowTitle)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2.zoomed) {
-                    Text("Pomodoro")
+                HStack(spacing: Tokens.Space.s) {
+                    Image(systemName: "timer")
                         .font(Tokens.Typography.rowTitle)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(durations: "\(workMinutes)m · \(config.cycleMode.shortTitle)")
-                        .font(Tokens.Typography.meta.monospacedDigit())
                         .foregroundStyle(StoryStyle.supportingInk)
-                        .lineLimit(1)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2.zoomed) {
+                        Text("Pomodoro")
+                            .font(Tokens.Typography.rowTitle)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(durations: "\(workMinutes)m · \(config.cycleMode.shortTitle)")
+                            .font(Tokens.Typography.meta.monospacedDigit())
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: Tokens.Space.xs)
+                HStack(spacing: Tokens.Space.xs) {
+                    ZStack {
+                        // The length is in the line beside it.
+                        FocusActionButton(title: "Start", symbol: "play.fill",
+                                          spoken: "Start \(workMinutes)-minute Pomodoro") {
+                            store.startPomodoro()
+                        }
+                        .disabled(!store.canStartPomodoro)
+                    }
+                    .help(store.pomodoroStartDisabledReason ?? shortcuts.tooltip("Starts Pomodoro", for: .togglePomodoro))
+
+                    PomodoroQuickMenu(store: store, onOpenSettings: onOpenSettings)
                 }
             }
-            Spacer(minLength: Tokens.Space.xs)
-            HStack(spacing: Tokens.Space.xs) {
-                ZStack {
-                    // The length is in the line beside it.
-                    FocusActionButton(title: "Start", symbol: "play.fill",
-                                      spoken: "Start \(workMinutes)-minute Pomodoro") {
-                        store.startPomodoro()
-                    }
-                    .disabled(!store.canStartPomodoro)
-                }
-                .help(store.pomodoroStartDisabledReason ?? shortcuts.tooltip("Starts Pomodoro", for: .togglePomodoro))
-
-                PomodoroQuickMenu(store: store, onOpenSettings: onOpenSettings)
+            if let meetingLine = store.pomodoroBeforeMeetingLine {
+                Text(meetingLine)
+                    .font(Tokens.Typography.meta)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

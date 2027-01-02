@@ -105,11 +105,17 @@ enum CalendarPlan {
     /// Whole Pomodoro rounds that end before `next`, with breaks between them
     /// only: the last round's break can run into the meeting.
     static func roundsThatFit(before next: UpcomingMeeting?, from moment: Date,
-                              work: TimeInterval, rest: TimeInterval) -> Int? {
+                              work: TimeInterval, rest: TimeInterval,
+                              longRest: TimeInterval? = nil, every: Int? = nil) -> Int? {
         guard let next, work > 0 else { return nil }
         let gap = next.start.timeIntervalSince(moment)
-        guard gap >= work else { return 0 }
-        return 1 + Int((gap - work) / (work + max(0, rest)))
+        var rounds = 0, used: TimeInterval = 0
+        while used + work <= gap {
+            rounds += 1
+            let isLong = every.map { $0 > 0 && rounds % $0 == 0 } ?? false
+            used += work + max(0, isLong ? longRest ?? rest : rest)
+        }
+        return rounds
     }
 
     static func rhythmMeetingSeconds(in meetings: [UpcomingMeeting], from minute: Date,
