@@ -329,7 +329,8 @@ struct DailyReviewView: View {
                                           error: store.pendingAwaySaveError,
                                           onRetry: { store.retryPendingAwayDecision(expectedID: id) },
                                           onAnswer: { store.resolve($0, expectedID: id) },
-                                          onReason: { store.resolve(.tookBreak, label: $0, expectedID: id) })
+                                          onReason: { store.resolve(.tookBreak, label: $0, expectedID: id) },
+                                          onMeeting: { store.resolveAway(as: $0, expectedID: id) })
                         }
                     case .unansweredAway:
                         if let receipt = item.receipt, let range = item.visibleRange {
@@ -532,6 +533,9 @@ private struct TomorrowIntentionTile: View {
                     .accessibilityLabel("Save first thing tomorrow")
                     .disabled(trimmed == saved)
             }
+            if let glance = store.calendarGlance, let tomorrow = glance.tomorrow {
+                tomorrowCalendar(tomorrow, clear: glance.tomorrowClearTime)
+            }
             if !draft.error.isEmpty {
                 Text(draft.error)
                     .font(Tokens.Typography.body)
@@ -547,6 +551,22 @@ private struct TomorrowIntentionTile: View {
         // A reminder used or dismissed elsewhere leaves an unedited field empty,
         // so Save cannot claim to have saved it again.
         .onChange(of: saved) { _, now in draft.syncIfClean(saved: now) }
+    }
+
+    private func tomorrowCalendar(_ stretch: CalendarStretch, clear: DateInterval?) -> some View {
+        let clearRange = clear.map { Tokens.timeRange($0.start, $0.end) }
+        let spoken = clearRange.map {
+            "Tomorrow's longest clear stretch runs from " + $0.replacingOccurrences(of: " – ", with: " to ") + "."
+        } ?? "Tomorrow has no clear stretch of at least fifteen minutes."
+        return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            MeetingBar(stretch: stretch)
+            Text(clearRange.map { "Clear \($0)" } ?? "No clear time")
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
     }
 
     private func commit() {

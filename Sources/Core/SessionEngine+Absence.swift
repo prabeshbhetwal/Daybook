@@ -107,6 +107,7 @@ extension SessionEngine {
         workBeforePendingAway = nil
         departureApp = nil
         pendingAwayLabel = nil
+        pendingAwayMeeting = nil
         pauseStartDate = clampedLeft
         state = .paused(reason: .away)
         completeLongAway(intent: .endOnly)

@@ -1,5 +1,24 @@
 import Foundation
 
+/// A calendar meeting the person said an absence was, with what it is saved
+/// under. Made only when they choose it.
+struct AwayMeeting: Equatable {
+    let name: String
+    let workType: WorkType
+    let start: Date
+    let end: Date
+
+    /// The session it becomes, cut to the absence. Its own thread: a meeting
+    /// is neither a break nor more of the work it interrupted.
+    func record(id: UUID, within absence: DateInterval) -> SessionRecord? {
+        let from = max(start, absence.start), to = min(end, absence.end)
+        guard to > from else { return nil }
+        return SessionRecord(id: id, name: name, workType: workType, start: from, end: to,
+                             workSeconds: to.timeIntervalSince(from), threadID: id,
+                             origin: .manual, categorySource: .user, nameByApp: false)
+    }
+}
+
 /// One reversible classification of an absence. It does not snapshot or rewind
 /// the archive: later stretches, names and timing remain independent evidence.
 struct AwayDecisionReceipt: Codable, Equatable, Identifiable {
@@ -26,6 +45,11 @@ struct AwayDecisionReceipt: Codable, Equatable, Identifiable {
 
     var isResolved: Bool { decision != nil }
 
+    /// The meeting this answer saved. The rest of the absence stays uncounted,
+    /// so unlike a break the record does not stand for the whole interval and
+    /// the day shows it as the session it is.
+    var filedMeeting: SessionRecord? { decision == .continueSession ? insertedRecord : nil }
+
     /// Two effect identities are reserved for an initial decision. Neither
     /// changes when the same persisted pending decision is replayed.
     static func precedingRecordID(for decisionID: UUID) -> UUID {
@@ -36,6 +60,7 @@ struct AwayDecisionReceipt: Codable, Equatable, Identifiable {
 
     var title: String {
         switch decision {
+        case .continueSession where filedMeeting != nil: return "Recorded as a meeting"
         case .tookBreak: return "Recorded as a break"
         case .mergeTime: return "Counted as focus"
         case .continueSession, .resetTimer: return "Left uncounted"

@@ -10,6 +10,8 @@ struct AwayAnswerContext: Equatable {
     var endsSession = false
     var minimumBreak: TimeInterval = 0
     var retainedReason: String?
+    /// The meeting in the calendar that the absence most likely was.
+    var meeting: AwayMeeting?
 
     static func duration(_ away: TimeInterval) -> String {
         let length = DurationText.precise(away)
@@ -97,8 +99,10 @@ extension SessionStore {
     /// `label` names a break in the user's words ("dinner"); it is ignored for
     /// any other answer.
     @discardableResult
-    func resolve(_ decision: UserDecision, label: String? = nil, expectedID: UUID? = nil) -> Bool {
-        let saved = applyAwayDecision(decision, label: label, reviewing: false, expectedID: expectedID)
+    func resolve(_ decision: UserDecision, label: String? = nil, meeting: AwayMeeting? = nil,
+                 expectedID: UUID? = nil) -> Bool {
+        let saved = applyAwayDecision(decision, label: label, meeting: meeting, reviewing: false,
+                                      expectedID: expectedID)
         // Several copies of a question can be visible. Speak at the action
         // boundary so one attempt gets one result, even on a repeated failure.
         if saved { onAnnounce?("Answer saved.") }
@@ -106,15 +110,36 @@ extension SessionStore {
         return saved
     }
 
+    /// The absence was this meeting: it is saved as its own session, and the
+    /// time around it stays uncounted. The one point at which a meeting's name
+    /// is kept, because the person chose it.
+    @discardableResult
+    func resolveAway(as meeting: AwayMeeting, expectedID: UUID? = nil) -> Bool {
+        resolve(.continueSession, meeting: meeting, expectedID: expectedID)
+    }
+
+    /// The meeting an absence most likely was, from the calendars left on.
+    func calendarMeeting(during absence: DateInterval) -> AwayMeeting? {
+        guard let glance = calendarGlance,
+              let meeting = CalendarPlan.meeting(during: absence, in: glance.meetings,
+                                                 minimum: engine.store.minimumRecordedSession) else { return nil }
+        return AwayMeeting(name: meeting.title, workType: meetingWorkType, start: meeting.start, end: meeting.end)
+    }
+
+    /// Meetings, unless the person has retired that category.
+    var meetingWorkType: WorkType {
+        WorkType.startable.contains(.meetings) ? .meetings : engine.store.defaultWorkType
+    }
+
     var pendingAwaySaveError: String? {
-        guard case .awayDecision(_, _, let reviewing, let id)? = correctionRetry,
+        guard case .awayDecision(_, _, let reviewing, let id, _)? = correctionRetry,
               !reviewing, engine.pendingDecisionID == id else { return nil }
         return correctionError
     }
 
     /// A second surface can open after the named answer failed elsewhere.
     var pendingAwayReason: String? {
-        guard pendingAwaySaveError != nil, case .awayDecision(.tookBreak, let label, _, _)? = correctionRetry else {
+        guard pendingAwaySaveError != nil, case .awayDecision(.tookBreak, let label, _, _, _)? = correctionRetry else {
             return nil
         }
         return label
@@ -123,13 +148,14 @@ extension SessionStore {
     @discardableResult
     func retryPendingAwayDecision(expectedID: UUID?) -> Bool {
         guard let expectedID, engine.pendingDecisionID == expectedID,
-              case .awayDecision(let decision, let label, let reviewing, let id)? = correctionRetry,
+              case .awayDecision(let decision, let label, let reviewing, let id, let meeting)? = correctionRetry,
               !reviewing, id == expectedID else { return false }
-        return resolve(decision, label: label, expectedID: expectedID)
+        return resolve(decision, label: label, meeting: meeting, expectedID: expectedID)
     }
 
     @discardableResult
-    func applyAwayDecision(_ decision: UserDecision, label: String? = nil, reviewing: Bool,
+    func applyAwayDecision(_ decision: UserDecision, label: String? = nil, meeting: AwayMeeting? = nil,
+                           reviewing: Bool,
                            expectedID: UUID? = nil) -> Bool {
         // The card was up as its session ended at a longer absence: the same
         // question now waits on its day, and the answer lands there.
@@ -150,9 +176,9 @@ extension SessionStore {
         // A day never closes over the live question, only over one already filed on it.
         let saved = reviewing
             ? keepingClosedGoals(over: engine.awayDecision(id: id)?.range) {
-                engine.reviseAwayDecision(decision, label: label, expectedID: id)
+                engine.reviseAwayDecision(decision, label: label, meeting: meeting, expectedID: id)
             }
-            : engine.decide(decision, label: label)
+            : engine.decide(decision, label: label, meeting: meeting)
         guard saved else {
             if let error = engine.awayDecisionError {
                 publishCorrectionError(error)
@@ -160,7 +186,8 @@ extension SessionStore {
                 // stands, or its answer waits in the journal to be finalised.
                 // One that newer saved history replaced could only fail a Retry.
                 let retry = SessionCorrectionRetry.awayDecision(decision, label: label,
-                                                                reviewing: reviewing, expectedID: id)
+                                                                reviewing: reviewing, expectedID: id,
+                                                                meeting: meeting)
                 let stands = reviewing ? engine.awayDecision(id: id) != nil : engine.pendingDecisionID == id
                 correctionRetry = stands || engine.decisionHistory.document.pending.map(retry.matches) == true
                     ? retry : nil

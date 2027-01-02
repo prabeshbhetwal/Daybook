@@ -71,7 +71,10 @@ extension SelfTest {
                 .finishLineRibbon, .finishLineQuiet, .finishLineMoment, .finishLineReview, .finishLineMorning,
                 .focusParking, .focusParked, .focusParkedMultiple,
                 .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon, .beforeMeetingSettingsDenied,
-                .beforeMeetingSettingsCalendars
+                .beforeMeetingSettingsCalendars, .beforeMeetingPomodoro,
+                .meetingUnderWay, .meetingAway, .meetingAwayFull, .meetingGoalPlan,
+                .reviewTomorrowCalendar, .rhythmUpcomingMeetings,
+                .whatsNew
             ]
 
             expect(SnapshotScenario.allCases == required,
@@ -110,7 +113,7 @@ extension SelfTest {
             }
 
             let compactScenarios: Set<SnapshotScenario> = [
-                .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
+                .awayQuick, .awayFull, .meetingAway, .meetingAwayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
                 .storyOrigin, .storySplit, .storyAI, .dailyReviewNarrow, .finishLineMoment
             ]
             let shellScenarios = required.filter { !compactScenarios.contains($0) }

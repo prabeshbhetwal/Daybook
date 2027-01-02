@@ -17,6 +17,7 @@ private struct FullPromptView: View {
     @ObservedObject var model: FullPromptModel
     let onAnswer: (UserDecision) -> Bool
     let onReason: (String) -> Bool
+    var onMeeting: (AwayMeeting) -> Bool = { _ in true }
     let onRetry: () -> Void
     let onLater: () -> Void
 
@@ -36,7 +37,7 @@ private struct FullPromptView: View {
                     .accessibilityAddTraits(.isHeader)
                 AwayAnswerGrid(away: model.away, range: model.range,
                                context: model.context, error: model.error, onRetry: onRetry,
-                               onAnswer: onAnswer, onReason: onReason)
+                               onAnswer: onAnswer, onReason: onReason, onMeeting: onMeeting)
                 HStack {
                     Spacer()
                     Button("Later", action: onLater)
@@ -130,15 +131,18 @@ final class AwayFullPrompt {
     private let model = FullPromptModel()
     private let onAnswer: (UserDecision) -> Bool
     private let onReason: (String) -> Bool
+    private let onMeeting: (AwayMeeting) -> Bool
     private let onRetry: () -> Void
     private let onLater: () -> Void
 
     init(onAnswer: @escaping (UserDecision) -> Bool,
          onReason: @escaping (String) -> Bool,
+         onMeeting: @escaping (AwayMeeting) -> Bool,
          onRetry: @escaping () -> Void = {},
          onLater: @escaping () -> Void) {
         self.onAnswer = onAnswer
         self.onReason = onReason
+        self.onMeeting = onMeeting
         self.onRetry = onRetry
         self.onLater = onLater
     }
@@ -151,12 +155,13 @@ final class AwayFullPrompt {
         away: TimeInterval,
         range: (start: Date, end: Date)?,
         note: String? = nil,
+        meeting: AwayMeeting? = nil,
         error: String? = nil
     ) -> some View {
         let model = FullPromptModel()
         model.away = away
         model.range = range
-        model.context = AwayAnswerContext(note: note)
+        model.context = AwayAnswerContext(note: note, meeting: meeting)
         model.error = error
         return FullPromptView(model: model,
                               onAnswer: { _ in true },
@@ -300,6 +305,7 @@ final class AwayFullPrompt {
         let hosting = NSHostingView(rootView: FullPromptView(model: model,
                                                              onAnswer: onAnswer,
                                                              onReason: onReason,
+                                                             onMeeting: onMeeting,
                                                              onRetry: onRetry,
                                                              onLater: onLater))
         hosting.autoresizingMask = [.width, .height]

@@ -30,9 +30,48 @@ extension SessionStore {
         return length > 0 ? max(length, min(engine.store.minimumRecordedSession, ceiling)) : length
     }
 
+    /// Whether a break of `length` ends before the next meeting starts.
+    func breakLengthFits(_ length: TimeInterval) -> Bool {
+        CalendarPlan.fits(length, before: calendarGlance?.next, from: now())
+    }
+
+    /// Quiet menu note explaining why one or more offered break lengths are
+    /// disabled before the next meeting, or nil when every length fits.
+    var breakMeetingNote: String? {
+        guard let next = calendarGlance?.next else { return nil }
+        let moment = now()
+        guard BreakChoice.options.contains(where: { !CalendarPlan.fits($0.length, before: next, from: moment) }) else {
+            return nil
+        }
+        let gap = next.start.timeIntervalSince(moment)
+        guard gap > 0 else { return "Meeting starting now" }
+        let wholeMinutes = max(1, Int(gap / 60))
+        return "Meeting in \(BeforeMeeting.minutesText(TimeInterval(wholeMinutes * 60), roundUp: false))"
+    }
+
+    /// The length one-click Take a Break starts right now: `suggestedBreakLength`
+    /// when it fits before the next meeting (or when no offered length fits),
+    /// otherwise the longest offered length shorter than `suggestedBreakLength`
+    /// that fits. Never alters `suggestedBreakLength` itself.
+    var takeBreakLength: TimeInterval {
+        let desired = recordableBreakLength(suggestedBreakLength)
+        let moment = now()
+        let next = calendarGlance?.next
+        guard !CalendarPlan.fits(desired, before: next, from: moment) else { return desired }
+        if let shorter = BreakLength.choices
+            .map({ recordableBreakLength($0) })
+            .filter({ $0 < desired && CalendarPlan.fits($0, before: next, from: moment) })
+            .max() {
+            return shorter
+        }
+        return desired
+    }
+
     /// Begins a break. `length` defaults to the length the reminder offered; an
     /// Eyes glance, which offers thirty seconds, and a break begun from the
-    /// menu take the length the rhythm in force suggests. Never shorter than
+    /// menu take the length the rhythm in force suggests, shortened to the
+    /// longest offered break that fits before the next meeting when needed. An
+    /// explicitly chosen length is never changed. Never shorter than
     /// the shortest recorded session, or the break would be neither recorded
     /// nor credited. Refused wherever `canTakeBreak` is false: while the away
     /// question waits, while the session is paused because nobody was here,
@@ -40,8 +79,8 @@ extension SessionStore {
     func startBreak(length: TimeInterval? = nil, label: String? = nil, from prompt: BreakPrompt? = nil) {
         let resolvedLabel = label ?? activePomodoroBreakLabelIfLinking
         let planned = recordableBreakLength(length
-            ?? prompt.map { $0.kind == .eyes ? suggestedBreakLength : $0.breakLength }
-            ?? suggestedBreakLength)
+            ?? prompt.map { $0.kind == .eyes ? takeBreakLength : $0.breakLength }
+            ?? takeBreakLength)
         guard canTakeBreak, engine.startBreak(length: planned, label: resolvedLabel) else {
             // The reminder was pressed and nothing began (a film started while
             // it was up): it is spent, so the log says no one answered it.

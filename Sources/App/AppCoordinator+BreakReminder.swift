@@ -15,13 +15,15 @@ extension AppCoordinator {
         return true
     }
 
-    /// Whether a reminder shown now would be seen by the person: the three
-    /// states of the machine, and the store's own word on whether they are
-    /// away, in a call, or have yet to show they are back after a wake.
-    static func breakReminderReachesScreen(store: SessionStore,
-                                           screenLocked: Bool,
-                                           displayAsleep: Bool,
-                                           machineSleeping: Bool) -> Bool {
+    /// Whether the screen is open and the person is present to see a break-over
+    /// prompt: the three states of the machine, and the store's own word on
+    /// whether they are away, in a call, or have yet to show they are back
+    /// after a wake. A calendar meeting under way does not hold back the end
+    /// of a break already running.
+    static func breakOverReachesScreen(store: SessionStore,
+                                       screenLocked: Bool,
+                                       displayAsleep: Bool,
+                                       machineSleeping: Bool) -> Bool {
         let absent: Bool
         switch store.engine.state {
         case .paused(.away), .paused(.idle), .paused(.systemSleep): absent = true
@@ -31,6 +33,19 @@ extension AppCoordinator {
                                           machineSleeping: machineSleeping, away: absent,
                                           awaitingPresence: store.isAwaitingPresence)
             && !store.isInCall
+    }
+
+    /// Whether a reminder shown now would be seen by the person: the three
+    /// states of the machine, and the store's own word on whether they are
+    /// away, in a call, in a calendar meeting, or have yet to show they are
+    /// back after a wake.
+    static func breakReminderReachesScreen(store: SessionStore,
+                                           screenLocked: Bool,
+                                           displayAsleep: Bool,
+                                           machineSleeping: Bool) -> Bool {
+        breakOverReachesScreen(store: store, screenLocked: screenLocked,
+                               displayAsleep: displayAsleep, machineSleeping: machineSleeping)
+            && store.calendarGlance?.underWay == nil
     }
 
     /// The HUD for a reminder that answers with buttons (every tier but

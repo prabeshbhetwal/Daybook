@@ -12,9 +12,11 @@ final class AwayPrompter {
     private let playHaptic: (HapticMoment) -> Void
     private lazy var quick = AwayQuickPanel(onAnswer: { [weak self] in self?.answer($0) ?? false },
                                             onReason: { [weak self] in self?.answer(.tookBreak, label: $0) ?? false },
+                                            onMeeting: { [weak self] in self?.answer(.continueSession, meeting: $0) ?? false },
                                             onRetry: { [weak self] in self?.retry() })
     private lazy var full = AwayFullPrompt(onAnswer: { [weak self] in self?.answer($0) ?? false },
                                            onReason: { [weak self] in self?.answer(.tookBreak, label: $0) ?? false },
+                                           onMeeting: { [weak self] in self?.answer(.continueSession, meeting: $0) ?? false },
                                            onRetry: { [weak self] in self?.retry() },
                                            onLater: { [weak self] in self?.putOff() })
     private var subscription: AnyCancellable?
@@ -118,10 +120,10 @@ final class AwayPrompter {
         return true
     }
 
-    private func answer(_ decision: UserDecision, label: String? = nil) -> Bool {
+    private func answer(_ decision: UserDecision, label: String? = nil, meeting: AwayMeeting? = nil) -> Bool {
         if isPreview { dismiss(); return true }
         guard let presentedID else { return false }
-        return finish(store.resolve(decision, label: label, expectedID: presentedID))
+        return finish(store.resolve(decision, label: label, meeting: meeting, expectedID: presentedID))
     }
 
     private func retry() {

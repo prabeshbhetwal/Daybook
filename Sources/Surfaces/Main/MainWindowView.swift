@@ -88,8 +88,8 @@ struct MainWindowView: View {
         .announcesChanges(to: store.focusOperationFailureAnnouncement)
         // The open report is modal: what is dimmed behind it can be neither
         // tabbed into nor read, so the keyboard and VoiceOver stay inside it.
-        .disabled(navigation.reportSession != nil)
-        .accessibilityHidden(navigation.reportSession != nil)
+        .disabled(navigation.reportSession != nil || navigation.whatsNew != nil)
+        .accessibilityHidden(navigation.reportSession != nil || navigation.whatsNew != nil)
         .overlayPreferenceValue(CoachAnchorKey.self) { anchors in
             GeometryReader { coachSpace in
                 WelcomeCoachOverlay(coach: firstRun, anchors: anchors, proxy: coachSpace)
@@ -114,6 +114,15 @@ struct MainWindowView: View {
                 SessionReportOverlay(store: store, session: session, windowSize: geometry.size,
                                      onClose: { navigation.closeReport() })
                     .zIndex(2)
+            }
+        }
+        // Everything above, so What's New is the one thing in focus.
+        .blur(radius: navigation.whatsNew == nil ? 0 : 10.zoomed)
+        .overlay {
+            if let whatsNew = navigation.whatsNew {
+                WhatsNewOverlay(whatsNew: whatsNew, windowSize: geometry.size,
+                                onClose: navigation.closeWhatsNew)
+                    .zIndex(3)
             }
         }
         .clipped()

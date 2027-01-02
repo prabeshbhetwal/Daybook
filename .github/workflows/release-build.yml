@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths: &shipping
       - build.sh
+      - CHANGELOG.md
       - Daybook-Direct.entitlements
       - .github/workflows/release-build.yml
       - 'Sources/Surfaces/**'

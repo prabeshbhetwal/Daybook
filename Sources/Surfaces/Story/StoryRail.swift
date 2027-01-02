@@ -190,7 +190,10 @@ struct StoryRail: View, Equatable {
                 return !store.pomodoroStats(on: shownDay).isEmpty || (isShowingToday && store.isPomodoroActive)
             case .mac: return evidence.tracked > 0
             case .apps: return !apps.isEmpty
-            case .rhythm: return !reading.rhythm.isEmpty
+            case .rhythm:
+                let figures = reading
+                if !figures.rhythm.isEmpty { return true }
+                return figures.blocks.contains { store.calendarGlance?.rhythmMeetingSeconds[$0.id] != nil }
             case .streak: return day == nil && store.streak > 0
             }
         }
@@ -300,7 +303,8 @@ struct StoryRail: View, Equatable {
                          trailing: trailingLabel) {
             if target > 0 {
                 FocusGoalControl(store: store, day: shownDay, target: target,
-                                 dayLabel: Self.goalsEquationHeading(for: shownDay, isToday: isShowingToday))
+                                 dayLabel: Self.goalsEquationHeading(for: shownDay, isToday: isShowingToday),
+                                 plan: isShowingToday ? store.calendarGlance?.untilFinish : nil)
             } else {
                 Button("Set a Focus Goal") { navigation.openSettings(section: .focus) }
                     .buttonStyle(StoryLinkStyle())
@@ -551,12 +555,14 @@ struct StoryRail: View, Equatable {
     /// not say when someone was most productive.
     private var rhythmTile: some View {
         let blocks = reading.blocks
+        let meetingSeconds = store.calendarGlance?.rhythmMeetingSeconds ?? [:]
+        let hasMeetings = blocks.contains { meetingSeconds[$0.id] != nil }
         let window = store.isToday && day == nil ? bestHours : nil
         let details = window == nil ? [] : [
             HelpEntry("Best hours", "The bracket marks your usual two hours of strongest focus, based on your working days in Insights.")
         ]
         return StoryTile(title: "Time of day", trailing: day.map { Tokens.dayLabel($0) },
-                         info: TimeOfDayChart.help + details) {
+                         info: TimeOfDayChart.help(hasMeetings: hasMeetings) + details) {
             if let headline = TimeOfDayChart.headline(blocks) {
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     Text(headline)
@@ -571,7 +577,7 @@ struct StoryRail: View, Equatable {
                     }
                 }
             }
-            TimeOfDayChart(blocks: blocks, bestHours: window)
+            TimeOfDayChart(blocks: blocks, bestHours: window, meetingSeconds: meetingSeconds)
         }
     }
 

@@ -453,6 +453,7 @@ struct DayStory: View {
                                   onRetry: { store.retryPendingAwayDecision(expectedID: expectedID) },
                                   onAnswer: { store.resolve($0, expectedID: expectedID) },
                                   onReason: { store.resolve(.tookBreak, label: $0, expectedID: expectedID) },
+                                  onMeeting: { store.resolveAway(as: $0, expectedID: expectedID) },
                                   focusRequest: store.awayQuestionRevealRequest,
                                   takesFocus: { store.takeAwayQuestionFocus() })
                 }
@@ -1375,12 +1376,13 @@ struct AwayEntryCard: View {
     var onRetry: (() -> Void)?
     let onAnswer: (UserDecision) -> Bool
     let onReason: (String) -> Bool
+    var onMeeting: ((AwayMeeting) -> Bool)?
     var focusRequest = 0
     var takesFocus: (() -> Bool)? = nil
 
     var body: some View {
         AwayAnswerGrid(away: away, range: range, context: context, error: error, onRetry: onRetry,
-                       onAnswer: onAnswer, onReason: onReason,
+                       onAnswer: onAnswer, onReason: onReason, onMeeting: onMeeting,
                        focusRequest: focusRequest, takesFocus: takesFocus)
             .questionCard()
     }

@@ -50,7 +50,11 @@ extension SessionStore {
             : continuationNote(keepsTask: keepsTask)
         return AwayAnswerContext(note: note, keepsTask: keepsTask, endsSession: endsSession,
                                  minimumBreak: engine.store.minimumRecordedSession,
-                                 retainedReason: pendingAwayReason)
+                                 retainedReason: pendingAwayReason,
+                                 meeting: (engine.pendingAwayRange ?? pendingAwayRange).flatMap { range in
+                                     range.end > range.start
+                                         ? calendarMeeting(during: DateInterval(start: range.start, end: range.end)) : nil
+                                 })
     }
 
     private func continuationNote(keepsTask: Bool) -> String? {

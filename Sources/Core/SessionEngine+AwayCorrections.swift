@@ -135,7 +135,8 @@ extension SessionEngine {
     /// Re-answer an undone historical interval without replaying its original
     /// state transition or ending the work happening now.
     @discardableResult
-    func reviseAwayDecision(_ decision: UserDecision, label: String? = nil, expectedID: UUID? = nil) -> Bool {
+    func reviseAwayDecision(_ decision: UserDecision, label: String? = nil, meeting: AwayMeeting? = nil,
+                            expectedID: UUID? = nil) -> Bool {
         guard prepareCorrection(),
               var receipt = expectedID.flatMap({ awayDecision(id: $0) }) ?? (expectedID == nil ? lastAwayDecision : nil),
               !receipt.isResolved else { return false }
@@ -151,6 +152,8 @@ extension SessionEngine {
                 threadID: decision == .mergeTime ? receipt.threadID : receipt.id,
                 breakOrigin: decision == .tookBreak ? .answered : nil)
             record = decision == .mergeTime ? beginningAsSession(of: receipt, answered) : answered
+        } else if decision == .continueSession {
+            record = meeting?.record(id: receipt.id, within: receipt.range)
         }
         if let error = validateDecisionEffects(record.map { [$0] } ?? []) {
             awayDecisionError = error; return false
@@ -236,6 +239,16 @@ extension SessionEngine {
     /// preference-side receipt; it never repairs or rewrites archive evidence.
     func reconcileAwayReceipt() -> Bool {
         guard var receipt = lastAwayDecision else { return false }
+        // A meeting covers its own part of the absence, not all of it.
+        if !receipt.isResolved,
+           let record = archive.records.first(where: { $0.id == receipt.id }),
+           !record.workType.isBreak, record.threadID == receipt.id,
+           record.start >= receipt.range.start, record.end <= receipt.range.end {
+            receipt.decision = .continueSession
+            receipt.insertedRecord = record
+            lastAwayDecision = receipt
+            return true
+        }
         if !receipt.isResolved,
            let record = archive.records.first(where: { $0.id == receipt.id }),
            record.start == receipt.range.start, record.end == receipt.range.end,
@@ -256,7 +269,9 @@ extension SessionEngine {
         // records.
         guard !archive.isHistoryIncomplete else { return false }
         var completedUndo = false
-        if receipt.isResolved, let record = receipt.insertedRecord,
+        // A meeting is an ordinary session in the day, and removing it there is
+        // not taking the answer back.
+        if receipt.isResolved, receipt.filedMeeting == nil, let record = receipt.insertedRecord,
            !archive.records.contains(where: { $0.id == record.id }) {
             completedUndo = true
         }

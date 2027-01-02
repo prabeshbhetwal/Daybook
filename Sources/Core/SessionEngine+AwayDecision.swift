@@ -1,16 +1,18 @@
 import Foundation
 
 extension SessionEngine {
-    /// Answers the pending question, optionally naming the break. The store's
+    /// Answers the pending question, optionally naming the break, or saving the
+    /// meeting it was beside time left uncounted. The store's
     /// one entry point for decisions; `transition(on: .decision)` remains for
     /// tests and for answers without a name.
     @discardableResult
-    func decide(_ decision: UserDecision, label: String? = nil) -> Bool {
+    func decide(_ decision: UserDecision, label: String? = nil, meeting: AwayMeeting? = nil) -> Bool {
         guard prepareCorrection() else { return false }
         guard case .awaitingUserDecision = state else { return false }
         let previousID = pendingDecisionID
         awayDecisionError = nil
         pendingAwayLabel = label?.trimmingCharacters(in: .whitespacesAndNewlines)
+        pendingAwayMeeting = meeting
         transition(on: .decision(decision))
         // An answer to a question held at a second absence past the cap is
         // kept and then ends the session, so idle is a saved answer too.
@@ -31,6 +33,8 @@ extension SessionEngine {
             return label.prefix(1).uppercased() + label.dropFirst()
         }()
         pendingAwayLabel = nil
+        let meeting = decision == .continueSession ? pendingAwayMeeting : nil
+        pendingAwayMeeting = nil
         // Prepare all durable changes before mutating the live state. Answering
         // is presence; any second absence remains excluded, whichever answer wins.
         let moment = now()
@@ -66,7 +70,7 @@ extension SessionEngine {
             ?? max(0, availableWork - afterDecisionWork)))
         let afterReturn = max(0, availableWork - beforeReturn)
         var additions: [SessionRecord] = []
-        var breakRecord: SessionRecord?
+        var answerRecord: SessionRecord?
         if decision != .mergeTime {
             if decision == .tookBreak, let awayStarted,
                away >= store.minimumRecordedSession {
@@ -74,7 +78,13 @@ extension SessionEngine {
                     start: awayStarted, end: awayStarted.addingTimeInterval(away),
                     workSeconds: away, threadID: decisionID,
                     breakOrigin: .answered)
-                breakRecord = record
+                answerRecord = record
+                additions.append(record)
+            }
+            if let awayStarted,
+               let record = meeting?.record(id: decisionID, within: DateInterval(start: awayStarted, duration: max(0, away))),
+               record.workSeconds >= store.minimumRecordedSession {
+                answerRecord = record
                 additions.append(record)
             }
             if beforeReturn >= store.minimumRecordedSession {
@@ -89,7 +99,7 @@ extension SessionEngine {
             }
         }
         if let existing = archive.records.first(where: { $0.id == decisionID }),
-           existing != breakRecord {
+           existing != answerRecord {
             awayDecisionError = "An answer is already saved for this stretch. Its record was kept. Reopen the day to see it."
             return
         }
@@ -187,7 +197,7 @@ extension SessionEngine {
             lastAwayDecision = AwayDecisionReceipt(id: decisionID,
                 range: DateInterval(start: awayStarted, end: returnedAt), name: originalName,
                 workType: originalWorkType, threadID: originalThread, sessionStart: originalStart,
-                decision: decision, insertedRecord: breakRecord,
+                decision: decision, insertedRecord: answerRecord,
                 creditedSeconds: decision == .mergeTime ? max(0, uncreditedPause - totalPausedDuration) : 0)
         }
         // Already-saved initial effects are a replay after interrupted legacy

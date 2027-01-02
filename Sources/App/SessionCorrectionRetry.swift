@@ -12,7 +12,7 @@ enum SessionCorrectionRetry {
     case merge(threadID: UUID, tailID: UUID)
     case undo(SessionStoreCorrectionState)
     case awayUndo(UUID)
-    case awayDecision(UserDecision, label: String?, reviewing: Bool, expectedID: UUID)
+    case awayDecision(UserDecision, label: String?, reviewing: Bool, expectedID: UUID, meeting: AwayMeeting? = nil)
     case legacy(record: SessionRecord, decision: UserDecision, target: SessionRecord?)
     case ending(threadID: UUID, sessionStart: Date)
     /// A Park whose session could not be saved: Retry parks it, it does not only stop it.
@@ -27,7 +27,7 @@ enum SessionCorrectionRetry {
         case .awayUndo(let id):
             return before.contains { $0.id == id && $0.isResolved }
                 && !after.contains { $0.id == id && $0.isResolved }
-        case .awayDecision(let decision, _, let reviewing, let id):
+        case .awayDecision(let decision, _, let reviewing, let id, _):
             return (reviewing ? before.contains { $0.id == id && !$0.isResolved }
                 : transaction.before.pendingDecisionID == id)
                 && after.contains { $0.id == id && $0.decision == decision }

@@ -115,6 +115,8 @@ struct AwayAnswerGrid: View {
     /// reaches the record. Nil hides the field. At most 24 characters: it has
     /// to fit on a timeline label.
     var onReason: ((String) -> Bool)?
+    /// Saves the meeting the calendar has for this time. Nil hides it.
+    var onMeeting: ((AwayMeeting) -> Bool)?
     /// The quick panel reserves space beside the time instead of overlaying it.
     var onLater: (() -> Void)?
     /// Counts the toolbar's asks to be taken to this question.
@@ -138,6 +140,7 @@ struct AwayAnswerGrid: View {
     }
     private var controlHorizontalPadding: CGFloat { compact ? Tokens.Space.m : Tokens.Space.l }
 
+    private var offeredMeeting: AwayMeeting? { onMeeting == nil ? nil : context.meeting }
     private var offersReason: Bool { onReason != nil && away >= context.minimumBreak }
 
     private struct Answer {
@@ -174,6 +177,7 @@ struct AwayAnswerGrid: View {
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: Tokens.Space.s) {
+                if let meeting = offeredMeeting { meetingButton(meeting) }
                 // Each row is as tall as its taller answer and no taller, so
                 // a caption that wraps does not leave its neighbour short.
                 HStack(spacing: Tokens.Space.s) {
@@ -298,11 +302,30 @@ struct AwayAnswerGrid: View {
         }
     }
 
+    /// The likeliest answer when the calendar has one: the meeting, across the grid.
+    private func meetingButton(_ meeting: AwayMeeting) -> some View {
+        AwayAnswerCard(
+            title: meeting.name,
+            caption: "In your calendar, \(Tokens.timeRange(meeting.start, meeting.end))",
+            prominent: true,
+            compact: compact,
+            controlFont: controlFont,
+            horizontalPadding: controlHorizontalPadding,
+            verticalPadding: controlVerticalPadding,
+            titleLines: 2,
+            onActivate: {
+                if onMeeting?(meeting) == true { reason.text = "" }
+            }
+        )
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
     private func button(_ answer: Answer) -> some View {
         AwayAnswerCard(
             title: answer.title,
             caption: context.caption(for: answer.decision, away: away),
-            prominent: answer.prominent,
+            // The calendar's answer, when there is one, is the likelier one.
+            prominent: answer.prominent && offeredMeeting == nil,
             compact: compact,
             controlFont: controlFont,
             horizontalPadding: controlHorizontalPadding,
@@ -322,6 +345,7 @@ private struct AwayAnswerCard: View {
     let controlFont: Font
     let horizontalPadding: CGFloat
     let verticalPadding: CGFloat
+    var titleLines: Int?
     let onActivate: () -> Void
     @StateObject private var hovered = BoolBox()
     @StateObject private var pressed = BoolBox()
@@ -332,6 +356,7 @@ private struct AwayAnswerCard: View {
         VStack(alignment: .leading, spacing: 2.zoomed) {
             Text(title)
                 .font(controlFont)
+                .lineLimit(titleLines)
                 .fixedSize(horizontal: false, vertical: true)
             Text(caption)
                 .font(compact ? Tokens.Typography.meta : Tokens.Typography.body)

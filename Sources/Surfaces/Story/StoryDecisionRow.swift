@@ -42,6 +42,12 @@ struct StoryDecisionRow: View {
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
                 ChipFlow(spacing: Tokens.Space.s) {
+                    if let meeting = store.calendarMeeting(during: receipt.range) {
+                        Button(meeting.name) { answer(.continueSession, meeting: meeting) }
+                            .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                            .help("In your calendar, \(Tokens.timeRange(meeting.start, meeting.end))")
+                            .accessibilityLabel("It was \(meeting.name), in your calendar, \(Tokens.timeRange(meeting.start, meeting.end))")
+                    }
                     Button("Count as Focus") { answer(.mergeTime) }
                         .buttonStyle(StoryActionStyle(tint: StoryStyle.focus))
                     Button("Call It a Break") { answer(.tookBreak) }
@@ -61,10 +67,10 @@ struct StoryDecisionRow: View {
         }
     }
 
-    private func answer(_ decision: UserDecision) {
+    private func answer(_ decision: UserDecision, meeting: AwayMeeting? = nil) {
         // The saved row replaces the question in place, so a listener is
         // told once, when it is saved; never when an old row scrolls in.
-        if store.applyAwayDecision(decision, reviewing: true, expectedID: receipt.id) {
+        if store.applyAwayDecision(decision, meeting: meeting, reviewing: true, expectedID: receipt.id) {
             Announcement.post("Saved. \(Tokens.timeRange(range.start, range.end))")
         }
     }

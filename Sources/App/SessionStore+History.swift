@@ -672,7 +672,7 @@ extension SessionStore {
             // Finishing an away answer that was cut short can be what adds its focus.
             let awayRange: DateInterval?
             switch retry {
-            case .awayDecision(_, _, _, let id), .awayUndo(let id): awayRange = engine.awayDecision(id: id)?.range
+            case .awayDecision(_, _, _, let id, _), .awayUndo(let id): awayRange = engine.awayDecision(id: id)?.range
             default: awayRange = nil
             }
             let isReady = keepingClosedGoals(over: awayRange) { engine.prepareCorrection() }
@@ -696,8 +696,8 @@ extension SessionStore {
             return undo(state)
         case .awayUndo(let id):
             return undoAwayDecision(expectedID: id)
-        case .awayDecision(let decision, let label, let reviewing, let id):
-            return applyAwayDecision(decision, label: label, reviewing: reviewing, expectedID: id)
+        case .awayDecision(let decision, let label, let reviewing, let id, let meeting):
+            return applyAwayDecision(decision, label: label, meeting: meeting, reviewing: reviewing, expectedID: id)
         case .legacy(let record, let decision, let target):
             return reclassifyLegacyBreak(recordID: record.id, decision: decision, focusTargetID: target?.id,
                                         expectedRecord: record, expectedTarget: target)
