@@ -80,12 +80,15 @@ struct FocusContinuations: View {
         let parked = store.isIdle && !store.automationWaits ? store.parkedWork : []
         let visibleParked = store.isIdle && !store.automationWaits ? store.visibleParkedWork(on: .popover) : []
         let rows = FocusContinuationSource.rows(
-            threads: store.continuableThreads, quickStarts: store.quickStarts, limit: limit,
+            threads: store.continuableThreads, quickStarts: store.quickStarts,
+            limit: limit - (store.startableMeeting == nil ? 0 : 1),
             featured: featured, parked: parked,
             excluding: isSwitching ? (store.activeIntent, store.activeWorkType) : nil)
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            // Idle, the meeting leads the panel; running, it leads "Switch to".
+            if !isSwitching { MeetingUnderWayRow(store: store, compact: compact) }
             FocusNextSteps(store: store, surface: .popover, compact: compact)
-            if !rows.isEmpty || (featured == nil && visibleParked.isEmpty) {
+            if !rows.isEmpty || (featured == nil && visibleParked.isEmpty && (isSwitching || store.startableMeeting == nil)) {
                 if featured != nil || !visibleParked.isEmpty || store.nextStepPrompt != nil {
                     Divider().padding(.vertical, Tokens.Space.xs)
                 }
@@ -96,13 +99,16 @@ struct FocusContinuations: View {
                     }
                 }
                 .padding(.bottom, offersNewSession && isSwitching ? 0 : Tokens.Space.xs)
+                if isSwitching { MeetingUnderWayRow(store: store, compact: compact) }
                 if rows.isEmpty {
-                    Text(isSwitching
-                         ? "Names you start will be here to switch to next time."
-                         : "Sessions you start appear here.")
-                        .font(Tokens.Typography.body)
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if store.startableMeeting == nil {
+                        Text(isSwitching
+                             ? "Names you start will be here to switch to next time."
+                             : "Sessions you start appear here.")
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 } else {
                     ForEach(rows) { row in continuation(row) }
                 }
@@ -172,6 +178,33 @@ struct FocusContinuations: View {
         FocusContinuationDetail.full(category: thread.workType.displayName,
                                      app: apps.primary?.appName, stretches: thread.segments, note: fitReason)
     }
+}
+
+/// The meeting under way, ready to start in one tap, already named.
+struct MeetingUnderWayRow: View {
+    @ObservedObject var store: SessionStore
+    var compact = false
+
+    var body: some View {
+        if let meeting = store.startableMeeting {
+            let switches = !store.isIdle
+            Button { store.startMeeting(meeting) } label: {
+                FocusContinuationLabel(title: meeting.title, detail: detail, shorterDetails: [shortDetail],
+                                       action: switches ? .switchTo : .start,
+                                       workType: store.meetingWorkType, compact: compact)
+            }
+            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
+            .accessibilityHint(switches ? "Ends the current session and switches to this meeting"
+                                        : "Starts a session for this meeting")
+        }
+    }
+
+    private var shortDetail: String {
+        let minutes = store.calendarGlance?.underWayMinutes ?? 0
+        return minutes > 0 ? "Started \(Tokens.duration(TimeInterval(minutes * 60))) ago" : "Starting now"
+    }
+
+    private var detail: String { "In your calendar · \(shortDetail)" }
 }
 
 /// A row's second line, whole and then in the order it gives things up where it

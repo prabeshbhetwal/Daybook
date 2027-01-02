@@ -100,9 +100,9 @@ open-ended bug hunt over an area, use the `probe-hunter` agent.
   `main.swift`: `P="$(mktemp -d "$TMPDIR/fc-probe.XXXXXX")"`, write
   `"$P/main.swift"`, then
   `swiftc -module-cache-path "$TMPDIR/mc" -swift-version 5 -target arm64-apple-macos14.0 -o "$P/run" $(find Sources/Core -name '*.swift') "$P/main.swift" && "$P/run"`
-- Anything above Core. `build.sh` reads only itself,
+- Anything above Core. `build.sh` reads only itself, `CHANGELOG.md`,
   `Daybook-Direct.entitlements`, `Sources/`, `Assets/` and `scripts/fetch-sparkle.sh`, so copy those:
-  `T="$(mktemp -d "$TMPDIR/fc-tree.XXXXXX")"; rsync -a build.sh Daybook-Direct.entitlements Sources Assets scripts "$T/"`.
+  `T="$(mktemp -d "$TMPDIR/fc-tree.XXXXXX")"; rsync -a build.sh CHANGELOG.md Daybook-Direct.entitlements Sources Assets scripts "$T/"`.
   The copy fetches Sparkle once into its own `.build/vendor/` (15 MB, pinned
   checksum); copy `.build/vendor` across too to work offline.
   Add a temporary check or change in the copy and run `./build.sh --check`

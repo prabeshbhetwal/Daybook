@@ -4,7 +4,8 @@ extension Snapshotter {
     static func openWorkspace(for scenario: SnapshotScenario, on navigation: MainWindowModel) {
         switch scenario {
         case .workPatterns, .workPatternsDetails, .workPatternsSparse, .workPatternsEmpty: navigation.openSheet(.patterns)
-        case .dailyReview, .dailyReviewSparse, .dailyReviewNarrow, .finishLineReview: navigation.openSheet(.dailyReview)
+        case .dailyReview, .dailyReviewSparse, .dailyReviewNarrow, .finishLineReview, .reviewTomorrowCalendar:
+            navigation.openSheet(.dailyReview)
         case .dailyReviewPast:
             if let day = navigation.store?.selectedDay { navigation.openDayReview(day) }
         case .projects, .projectsEmpty, .projectSuggestions:

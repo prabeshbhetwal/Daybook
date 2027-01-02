@@ -106,6 +106,7 @@ final class PersistenceStore {
         static let looseGapBridge = "fc.looseGapBridge"
         static let nameCategoryKept = "fc.nameCategoryKept"
         static let onboarded = "fc.onboarded"
+        static let whatsNewReadVersion = "fc.whatsNewReadVersion"
         static let welcomeLeftAt = "fc.welcomeLeftAt"
         static let globalShortcut = "fc.globalShortcut"
         static let parkGlobalShortcut = "fc.parkGlobalShortcut"
@@ -193,6 +194,13 @@ final class PersistenceStore {
     var hasOnboarded: Bool {
         get { defaults.bool(forKey: Key.onboarded) }
         set { defaults.set(newValue, forKey: Key.onboarded) }
+    }
+
+    /// The version whose What's New was last read, or the one a new install
+    /// began with. Nil on a Mac that has not met What's New yet.
+    var whatsNewReadVersion: String? {
+        get { defaults.string(forKey: Key.whatsNewReadVersion) }
+        set { defaults.set(newValue, forKey: Key.whatsNewReadVersion) }
     }
 
     /// The chapter a welcome was on when the app last stopped mid-tour. Kept
@@ -1552,7 +1560,7 @@ final class PersistenceStore {
                     Key.paceWindowDays, Key.suggestionWindowDays, Key.breakTiersDisabled,
                     Key.quietFold, Key.looseGapBridge, Key.welcomeLeftAt, Key.globalShortcut, Key.parkGlobalShortcut, Key.openWaitingAgentShortcut, Key.appShortcuts, Key.skippedConfirmations,
                     Key.nameSuggestionKept, Key.backupSchedule, Key.backupRetention, Key.backupFolder, Key.backupFolderBookmark, Key.backupLog,
-                    Key.backupOfferPending, Key.loginOfferPending, Key.recentActivities, Key.onboarded,
+                    Key.backupOfferPending, Key.loginOfferPending, Key.recentActivities, Key.onboarded, Key.whatsNewReadVersion,
                     Key.activePomodoro, Key.pomodoroPreset, Key.pomodoroCustom, Key.pomodoroCycleMode,
                     Key.pomodoroMenuBarMode, Key.pomodoroMenuBarFormat, Key.pomodoroMenuBarIcon,
                     Key.pomodoroOvertimeDisplay, Key.pomodoroIdleStartBehavior, Key.pomodoroOnSessionStop,

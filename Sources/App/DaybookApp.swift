@@ -365,7 +365,8 @@ struct DaybookApp: App {
             #if !MAS_BUILD
             UpdateCommands(updater: coordinator.updater)
             #endif
-            HelpCommands(onShowWelcomeTour: { coordinator.replayWelcome() })
+            HelpCommands(onShowWelcomeTour: { coordinator.replayWelcome() },
+                         onShowWhatsNew: { coordinator.showWhatsNew() })
         }
 
         Window("Settings", id: SettingsWindow.id) {
@@ -404,9 +405,13 @@ struct DaybookApp: App {
     /// Replaces the empty default macOS Help item with useful Daybook links.
     struct HelpCommands: Commands {
         let onShowWelcomeTour: () -> Void
+        let onShowWhatsNew: () -> Void
 
         var body: some Commands {
             CommandGroup(replacing: .help) {
+                #if !MAS_BUILD
+                Button("What's New in Daybook") { onShowWhatsNew() }
+                #endif
                 Button("Show Welcome Tour") { onShowWelcomeTour() }
                 Divider()
                 Button("Daybook Support") { NSWorkspace.shared.open(DaybookLinks.supportURL) }

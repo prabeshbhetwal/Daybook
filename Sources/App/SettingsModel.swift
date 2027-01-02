@@ -552,6 +552,8 @@ final class SettingsModel: ObservableObject {
     private let onRevealDataFolder: (() -> Void)?
     private let onReplayWelcome: (() -> Void)?
     private let onOpenAsk: (() -> Void)?
+    /// Opens What's New in the main window; nil outside the running app.
+    var onShowWhatsNew: (() -> Void)?
     private let onResumeWelcome: ((FirstRunChapter) -> Void)?
     private let openDataFolder: ((URL) -> Bool)?
     @Published private(set) var diagnostics: SettingsDiagnostics

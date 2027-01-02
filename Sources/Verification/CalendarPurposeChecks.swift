@@ -205,7 +205,12 @@ enum CalendarPurposeChecks: CheckSuite {
             expect(f.store.needsBeforeMeetingTicker, "the clock must run until the countdown has cleared", &problems)
             f.store.updateTimeDrivenFigures()
             expect(MenuBarDisplay(f.store).meetingText == nil, "gone when the meeting starts", &problems)
-            expect(!f.store.needsBeforeMeetingTicker, "and rest once it has", &problems)
+            expect(f.store.calendarGlance?.underWay != nil && f.store.needsBeforeMeetingTicker,
+                   "the clock runs through the meeting, so its end shows", &problems)
+            f.clock.advance(30 * 60)
+            f.store.updateTimeDrivenFigures()
+            expect(f.store.calendarGlance?.underWay == nil && !f.store.needsBeforeMeetingTicker,
+                   "and rests once it is over", &problems)
             _ = access
             return problems
         }

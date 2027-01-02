@@ -29,6 +29,7 @@ private struct QuickPromptView: View {
     let relay: SizeRelay
     let onAnswer: (UserDecision) -> Bool
     let onReason: (String) -> Bool
+    var onMeeting: (AwayMeeting) -> Bool = { _ in true }
     let onRetry: () -> Void
     /// Dismisses the floating card while keeping the question available in Daybook.
     var onDismiss: () -> Void = {}
@@ -45,7 +46,7 @@ private struct QuickPromptView: View {
             }
             AwayAnswerGrid(away: model.away, range: model.range, compact: true,
                            context: model.context, error: model.error, onRetry: onRetry,
-                           onAnswer: onAnswer, onReason: onReason, onLater: onDismiss)
+                           onAnswer: onAnswer, onReason: onReason, onMeeting: onMeeting, onLater: onDismiss)
                 .padding(Tokens.Space.m)
                 .frame(width: 300.zoomed, alignment: .leading)
                 .background(Tokens.Colour.surface,
@@ -127,6 +128,7 @@ final class AwayQuickPanel {
     private var zoomFollower: ZoomFollower?
 
     init(onAnswer: @escaping (UserDecision) -> Bool, onReason: @escaping (String) -> Bool,
+         onMeeting: @escaping (AwayMeeting) -> Bool,
          onRetry: @escaping () -> Void = {}) {
         let panel = QuickAskPanel(
             contentRect: NSRect(x: 0, y: 0, width: 300, height: 220), // zoom: fixed, a first size
@@ -144,7 +146,8 @@ final class AwayQuickPanel {
         self.panel = panel
         panel.contentView = FirstMouseHostingView(
             rootView: QuickPromptView(model: model, relay: relay,
-                                      onAnswer: onAnswer, onReason: onReason, onRetry: onRetry,
+                                      onAnswer: onAnswer, onReason: onReason, onMeeting: onMeeting,
+                                      onRetry: onRetry,
                                       onDismiss: { [weak self] in self?.dismiss() },
                                       onHover: { [weak self] in self?.setHovered($0) }))
         relay.onSize = { [weak self] size in self?.layout(to: size) }
@@ -170,12 +173,13 @@ final class AwayQuickPanel {
         away: TimeInterval,
         range: (start: Date, end: Date)?,
         note: String? = nil,
+        meeting: AwayMeeting? = nil,
         error: String? = nil
     ) -> some View {
         let model = QuickPromptModel()
         model.away = away
         model.range = range
-        model.context = AwayAnswerContext(note: note)
+        model.context = AwayAnswerContext(note: note, meeting: meeting)
         model.error = error
         return QuickPromptView(model: model, relay: SizeRelay(),
                                onAnswer: { _ in true }, onReason: { _ in true }, onRetry: {})

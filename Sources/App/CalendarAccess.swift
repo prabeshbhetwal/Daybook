@@ -110,7 +110,8 @@ final class CalendarAccess: ObservableObject {
     static let cacheTTL: TimeInterval = 5 * 60
     /// How far back to fetch so long ongoing meetings are still detected.
     static let fetchLookback: TimeInterval = 12 * 3_600
-    /// How far ahead to fetch (buffer beyond the 3-hour Focus lookahead).
+    /// How far ahead Focus needs (buffer beyond its 3-hour lookahead). The
+    /// fetch reaches the end of tomorrow when that is later.
     static let fetchHorizon: TimeInterval = 6 * 3_600
 
     @Published private(set) var authorization: CalendarAuthorizationStatus
@@ -342,7 +343,7 @@ final class CalendarAccess: ObservableObject {
         let requestID = beginRequest()
         inFlightRequestID = requestID
         let start = moment.addingTimeInterval(-Self.fetchLookback)
-        let end = moment.addingTimeInterval(Self.fetchHorizon)
+        let end = Self.fetchEnd(from: moment)
         let reader = self.reader
         workQueue { [weak self] in
             // A read queued before switching off or superseded by a newer request
@@ -371,6 +372,16 @@ final class CalendarAccess: ObservableObject {
             }
         }
         if statusChanged { onUpdated?() }
+    }
+
+    /// The end of tomorrow, for Day Review's look at it, and never less than
+    /// the horizon Focus needs.
+    static func fetchEnd(from moment: Date, calendar: Calendar = .current) -> Date {
+        let horizon = moment.addingTimeInterval(fetchHorizon)
+        guard let dayAfter = calendar.date(byAdding: .day, value: 2, to: calendar.startOfDay(for: moment)) else {
+            return horizon
+        }
+        return max(horizon, dayAfter)
     }
 
     private func isCacheFresh(at moment: Date) -> Bool {

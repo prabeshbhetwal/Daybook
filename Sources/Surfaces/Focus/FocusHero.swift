@@ -328,7 +328,10 @@ struct FocusHero: View {
                     )
                 )
             }
-            if mode == .idle { FocusNextSteps(store: store, surface: .focus, compact: false) }
+            if mode == .idle {
+                MeetingUnderWayRow(store: store, compact: false)
+                FocusNextSteps(store: store, surface: .focus, compact: false)
+            }
             stripWrapLines
             if let failure = store.focusOperationFailure {
                 FocusOperationFailure(store: store, failure: failure)
@@ -344,7 +347,7 @@ struct FocusHero: View {
         return (asksAwayQuestion && !composition.mode.showsOrdinaryControls)
             || store.showsParkCapture(on: .focus)
             || (composition.mode == .idle
-                && (store.beforeMeetingCard != nil || store.nextStepPrompt != nil || store.focusNextStep != nil
+                && (store.beforeMeetingCard != nil || store.startableMeeting != nil || store.nextStepPrompt != nil || store.focusNextStep != nil
                     || !store.visibleParkedWork(on: .focus).isEmpty))
             || (composition.mode != .idle && store.beforeMeetingSessionLine != nil)
             || detail(for: composition.mode, store: store, isStrip: true) != nil
@@ -484,11 +487,14 @@ struct FocusHero: View {
 
     @ViewBuilder private func parkButton(fillsWidth: Bool = false) -> some View {
         if store.canPark {
-            FocusActionButton(title: "Park", symbol: "bookmark",
-                              fillsWidth: fillsWidth) {
+            // The last 5 minutes before a meeting are when putting work down helps most.
+            let meetingSoon = store.beforeMeetingMenuMinutes != nil
+            FocusActionButton(title: "Park", symbol: meetingSoon ? "bookmark.fill" : "bookmark",
+                              fillsWidth: fillsWidth, highlighted: meetingSoon) {
                 store.parkRunningWork(on: captureSurface)
             }
-            .help("End this session and save where you were")
+            .help(meetingSoon ? "Your meeting is about to start: end this session and save where you were"
+                              : "End this session and save where you were")
         }
     }
 
@@ -1003,7 +1009,8 @@ struct FocusHero: View {
                                error: store.pendingAwaySaveError,
                                onRetry: { store.retryPendingAwayDecision(expectedID: expectedID) },
                                onAnswer: { store.resolve($0, expectedID: expectedID) },
-                               onReason: { store.resolve(.tookBreak, label: $0, expectedID: expectedID) })
+                               onReason: { store.resolve(.tookBreak, label: $0, expectedID: expectedID) },
+                               onMeeting: { store.resolveAway(as: $0, expectedID: expectedID) })
             }
             .frame(maxWidth: compact ? .infinity : 720.zoomed, alignment: .leading)
         }
@@ -1125,6 +1132,9 @@ struct FocusActionButton: View {
     var fillsWidth = false
     /// A 1 pt line round it, where its fill alone does not show as a button.
     var edged = false
+    /// Tinted for a moment when it is the likely next step, without the fill
+    /// of the one main action.
+    var highlighted = false
     let action: () -> Void
 
     var body: some View {
@@ -1136,7 +1146,7 @@ struct FocusActionButton: View {
                 }
             } else {
                 FocusActionLabel(title: title, symbol: symbol, prominent: prominent,
-                                 iconOnly: iconOnly, fillsWidth: fillsWidth, edged: edged)
+                                 iconOnly: iconOnly, fillsWidth: fillsWidth, edged: edged, highlighted: highlighted)
             }
         }
         .buttonStyle(PressableStyle())
@@ -1232,6 +1242,7 @@ struct FocusActionLabel: View {
     var iconOnly = false
     var fillsWidth = false
     var edged = false
+    var highlighted = false
     var compactPadding = false
 
     var body: some View {
@@ -1246,15 +1257,21 @@ struct FocusActionLabel: View {
             .frame(minWidth: iconOnly ? AccessibilityMetrics.minimumTargetSize : nil,
                    maxWidth: fillsWidth ? .infinity : nil,
                    minHeight: AccessibilityMetrics.minimumTargetSize.rounded(.up))
-            .background(prominent ? AnyShapeStyle(Tokens.Colour.focus)
-                                  : AnyShapeStyle(Tokens.Colour.elevated),
-                        in: RoundedRectangle(cornerRadius: Tokens.Radius.nested,
-                                             style: .continuous))
-            .foregroundStyle(prominent ? AnyShapeStyle(Tokens.Colour.onFocus)
-                                       : AnyShapeStyle(.primary))
+            .background(fill, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+            .foregroundStyle(ink)
             .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
-                .strokeBorder(edged ? StoryStyle.line : Color.clear, lineWidth: 1))
+                .strokeBorder(highlighted ? StoryStyle.ink(.blue) : edged ? StoryStyle.line : Color.clear, lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+    }
+
+    private var fill: AnyShapeStyle {
+        if prominent { return AnyShapeStyle(Tokens.Colour.focus) }
+        return highlighted ? AnyShapeStyle(StoryStyle.focus.opacity(0.12)) : AnyShapeStyle(Tokens.Colour.elevated)
+    }
+
+    private var ink: AnyShapeStyle {
+        if prominent { return AnyShapeStyle(Tokens.Colour.onFocus) }
+        return highlighted ? AnyShapeStyle(StoryStyle.ink(.blue)) : AnyShapeStyle(.primary)
     }
 
     @ViewBuilder private var words: some View {

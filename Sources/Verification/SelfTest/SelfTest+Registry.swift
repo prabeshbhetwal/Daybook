@@ -367,6 +367,11 @@ extension SelfTest {
             + HistoryRowsPerformanceChecks.keyboardTests
             + BackgroundAgentAndSplitChecks.tests
             + CalendarPurposeChecks.tests
+            + CalendarPlanChecks.tests
+            + CalendarActionChecks.tests
+            + CalendarReviewRhythmChecks.tests
+            + CalendarBreakPomodoroChecks.tests
+            + WhatsNewChecks.tests
             + ActivityChooserInlineChecks.tests
     }
 

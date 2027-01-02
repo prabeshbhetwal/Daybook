@@ -83,7 +83,7 @@ extension SessionStore {
             let window = (start: bounds.start, end: bounds.end)
             // A saved decision is drawn in place of its record, without a
             // session card that could disclose the connected work.
-            let decisionRecords = Set(engine.awayDecisions.compactMap { $0.insertedRecord?.id })
+            let decisionRecords = Set(engine.awayDecisions.compactMap { $0.filedMeeting == nil ? $0.insertedRecord?.id : nil })
             for record in engine.archive.records where !record.workType.isBreak
                 && record.end > bounds.start && record.start < bounds.end && !decisionRecords.contains(record.id) {
                 let lane = record.agentLane ?? []

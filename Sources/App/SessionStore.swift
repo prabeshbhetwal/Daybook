@@ -111,6 +111,8 @@ final class SessionStore: ObservableObject {
     @Published var beforeMeetingSessionLine: String?
     /// Minutes until the next meeting for the menu bar, in its last 5 minutes only.
     @Published var beforeMeetingMenuMinutes: Int?
+    /// What the calendar says about today and tomorrow; nil while it is off or can't be read.
+    @Published var calendarGlance: CalendarGlance?
     /// Keeps a turned-off calendar off when macOS changes its identifier. In memory only.
     var calendarExclusionMemory = CalendarExclusionMemory()
     /// The clock the user sees: this piece of work today, across its

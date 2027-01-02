@@ -104,10 +104,10 @@ extension SettingsGroups {
                     }
                     Spacer(minLength: Tokens.Space.s)
                     Button("What's New") {
-                        NSWorkspace.shared.open(releaseNotesURL)
+                        if let show = model.onShowWhatsNew { show() } else { NSWorkspace.shared.open(releaseNotesURL) }
                     }
                     .buttonStyle(.zoomedBordered)
-                    .accessibilityHint("Opens Daybook's release notes in your browser")
+                    .accessibilityHint("Shows what changed in this version and the ones before it")
                 }
                 rowDivider
                 if model.updater == nil {

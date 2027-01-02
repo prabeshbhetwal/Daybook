@@ -975,6 +975,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         updater.onRelaunch = { [weak self] in self?.machineEvents.markUpdateRelaunch() }
         settings.updater = updater
+        settings.onShowWhatsNew = { [weak self] in self?.showWhatsNew() }
         #endif
         settings.aiCategories = AICategorySource(setting: AIAssignSetting(defaults: .standard), labels: store.aiLabelStore)
         settings.readDiagnostics = { [weak self] in
@@ -1002,6 +1003,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         observeWelcomeEffects()
         rememberWelcomePlace()
         Task { @MainActor in
+            #if !MAS_BUILD
+            self.offerWhatsNew(isExistingInstall: isExistingInstall)
+            #endif
             self.presentWelcomeIfNew()
             self.awayPrompter.start()
             #if DAYBOOK_VERIFICATION
@@ -1106,7 +1110,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         // may be across the room, and a prompt nobody saw is not delivered.
         store.onBreakOver = { [weak self] brk in
             guard let self, AppCoordinator.breakOverReachesPerson(
-                reachesScreen: self.breakReachesScreen,
+                reachesScreen: self.breakOverScreenReachable,
                 idleSeconds: self.densityIdle.idleSeconds()) else { return false }
             MainActor.assumeIsolated {
                 self.showingPomodoroHUD = false
@@ -1146,6 +1150,13 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             self.monitor.onScreenUnlocked?()
             self.monitor.onMachineEvent?(.unlock)
         }
+    }
+
+    private var breakOverScreenReachable: Bool {
+        AppCoordinator.breakOverReachesScreen(
+            store: store, screenLocked: screenLocked,
+            displayAsleep: CGDisplayIsAsleep(CGMainDisplayID()) != 0,
+            machineSleeping: machineSleeping)
     }
 
     private var breakReachesScreen: Bool {

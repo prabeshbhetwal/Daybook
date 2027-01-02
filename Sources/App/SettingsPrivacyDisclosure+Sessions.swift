@@ -52,9 +52,10 @@ extension SettingsPrivacyDisclosure {
                     id: "calendar-memory-only",
                     lead: "Memory only",
                     text: "Off by default. When you turn on Use my calendar, Daybook reads only calendar and "
-                        + "account names, event titles, start and end times, status and availability in memory to show free time before "
-                        + "meetings. Daybook saves locally only which calendars were turned off, by an "
-                        + "identifier, never calendar names, event titles, attendees or times, and leaves "
+                        + "account names, event titles, start and end times, status and availability in memory to show the time your "
+                        + "meetings leave. Daybook saves locally only which calendars were turned off, by an "
+                        + "identifier, and the name and time of a meeting you choose for a session, as if you had typed it. "
+                        + "It never saves any other calendar name or event, and leaves "
                         + "calendar preferences out of backups, logs, Ask Daybook and AI prompts.")
             ]
         )

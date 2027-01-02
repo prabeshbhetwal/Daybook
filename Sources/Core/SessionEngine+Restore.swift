@@ -308,6 +308,13 @@ extension SessionEngine {
                recordedBreak.start == range.start, recordedBreak.end == range.end {
                 pendingAwayLabel = recordedBreak.name
                 apply(.tookBreak, promoteQueuedAbsence: false)
+            } else if let id = pendingDecisionID, let range = pendingAwayRange,
+                      let meeting = archive.records.first(where: { $0.id == id }),
+                      !meeting.workType.isBreak, meeting.threadID == id,
+                      meeting.start >= range.start, meeting.end <= range.end {
+                pendingAwayMeeting = AwayMeeting(name: meeting.name, workType: meeting.workType,
+                                                 start: meeting.start, end: meeting.end)
+                apply(.continueSession, promoteQueuedAbsence: false)
             }
             if awayAtLaunch {
                 awayInterval = (start: ongoingLock ?? now(), trigger: snapshot.awayTrigger ?? .screenLock)

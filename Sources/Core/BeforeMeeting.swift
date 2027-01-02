@@ -183,7 +183,8 @@ enum BeforeMeeting {
     /// One-sentence explanation shown when turning on "Use my calendar".
     static let consentExplanation =
         "Daybook reads only calendar and account names, event titles, start and end times, status and availability in memory, "
-        + "and saves locally only which calendars you turned off, by identifier, never names or events."
+        + "and saves locally only which calendars you turned off, by identifier, and the name and time of a meeting you choose for a session, "
+        + "never anything else."
 
     /// Pre-grouped focus session lengths from the recent history window so
     /// minute ticks look up typical durations in O(1) without rescanning the archive.

@@ -175,8 +175,8 @@ extension SessionStore {
                 refreshReview()
             } else { reviewRefreshPending = true }
             if insightsVisible { refreshVisibleInsights() } else { insightsRefreshPending = true }
-            refreshBreak()
             refreshBeforeMeeting(at: moment)
+            refreshBreak()
             updateTicker()
             // The launch sweep first, so a record at the edge of the 90 days is written before its beats go.
             writeActivitySnapshotsAfterStop()

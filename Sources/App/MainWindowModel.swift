@@ -251,6 +251,11 @@ struct HistorySessionPick: Hashable {
     @Published private(set) var categoryEditorRequest: CategoryEditorTicket?
     /// The session whose full report is open over the story, or nil.
     @Published private(set) var reportSession: DaySession?
+    /// What's New, over the blurred window until it is closed: opening a page
+    /// behind it does not count as having read it.
+    @Published private(set) var whatsNew: WhatsNew?
+    /// Told the version whose What's New was just closed.
+    var onWhatsNewRead: ((String) -> Void)?
     @Published var settingsQuery: String = ""
     /// Panel title briefly pulse-highlighted after jumping from a smart search result.
     @Published var highlightedSettingsPanel: String?
@@ -808,6 +813,16 @@ struct HistorySessionPick: Hashable {
     /// deep link for anything that wants the full list.
     func openReport(for session: DaySession) {
         animated(Tokens.Motion.reveal) { reportSession = session }
+    }
+
+    func showWhatsNew(_ notes: WhatsNew) {
+        animated(Tokens.Motion.reveal) { whatsNew = notes }
+    }
+
+    func closeWhatsNew() {
+        guard let version = whatsNew?.current.version else { return }
+        animated(Tokens.Motion.dismiss) { whatsNew = nil }
+        onWhatsNewRead?(version)
     }
 
     func closeReport() {
