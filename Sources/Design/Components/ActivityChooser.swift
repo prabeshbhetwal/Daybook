@@ -27,6 +27,8 @@ struct ActivityChooser: View {
     /// runs never mutate live `store.intent` or `store.workType`.
     var intentOverride: Binding<String>? = nil
     var workTypeOverride: Binding<WorkType>? = nil
+    /// Optional external open state for callers or verification harnesses.
+    var pickerOpenOverride: Binding<Bool>? = nil
     let onSubmit: () -> Void
     @Environment(\.openActivityEditor) private var openActivityEditor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -35,6 +37,8 @@ struct ActivityChooser: View {
 
     private var intentBinding: Binding<String> { intentOverride ?? $store.intent }
     private var workTypeBinding: Binding<WorkType> { workTypeOverride ?? $store.workType }
+    private var pickerOpenBinding: Binding<Bool> { pickerOpenOverride ?? $pickerOpen.value }
+    private var isPickerOpen: Bool { pickerOpenBinding.wrappedValue }
     private var currentIntent: String { intentBinding.wrappedValue }
     private var currentWorkType: WorkType { workTypeBinding.wrappedValue }
 
@@ -46,19 +50,14 @@ struct ActivityChooser: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             fieldBox
-            if inlinePicker, pickerOpen.value {
-                pickerList(compactList: true)
-                    .background(Tokens.Colour.surface,
-                                in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
-                        .strokeBorder(Tokens.Colour.line))
-                    .transition(Tokens.Motion.transition(Tokens.Motion.unfold, reduceMotion: reduceMotion))
+            if inlinePicker, isPickerOpen {
+                InlineActivityPickerCard(reduceMotion: reduceMotion) {
+                    pickerList(compactList: true)
+                }
             }
         }
-        .animation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion),
-                   value: inlinePicker && pickerOpen.value)
-        .onExitCommand(perform: (inlinePicker && pickerOpen.value) ? { closePicker(refocus: true) } : nil)
-        .onChange(of: pickerOpen.value) { _, open in
+        .onExitCommand(perform: (inlinePicker && isPickerOpen) ? { closePicker(refocus: true) } : nil)
+        .onChange(of: isPickerOpen) { _, open in
             if !open {
                 nav.highlightedIndex = nil
                 nav.lastUnpinned = nil
@@ -126,29 +125,30 @@ struct ActivityChooser: View {
 
     @ViewBuilder private var pickerButton: some View {
         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
-        let button = Button { pickerOpen.value.toggle() } label: {
+        let open = isPickerOpen
+        let button = Button { pickerOpenBinding.wrappedValue.toggle() } label: {
             Image(systemName: "chevron.down")
                 .font(Tokens.Typography.label)
-                .rotationEffect(.degrees(pickerOpen.value ? 180 : 0))
-                .animation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion),
-                           value: pickerOpen.value)
-                .foregroundStyle(pickerOpen.value
+                .rotationEffect(.degrees(open ? 180 : 0))
+                .foregroundStyle(open
                                  ? AnyShapeStyle(StoryStyle.action)
                                  : AnyShapeStyle(StoryStyle.supportingInk))
                 .frame(width: AccessibilityMetrics.minimumTargetSize,
                        height: AccessibilityMetrics.minimumTargetSize)
-                .background(pickerOpen.value ? StoryStyle.well : Color.clear, in: shape)
+                .background(open ? StoryStyle.well : Color.clear, in: shape)
+                .animation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion),
+                           value: open)
                 .contentShape(shape)
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
         .accessibilityLabel("Choose an activity")
-        .accessibilityValue(pickerOpen.value ? "Expanded" : "Collapsed")
+        .accessibilityValue(open ? "Expanded" : "Collapsed")
         .help("Choose or pin an activity. This does not start a session.")
 
         if inlinePicker {
             button
         } else {
-            button.popover(isPresented: $pickerOpen.value, arrowEdge: .bottom) {
+            button.popover(isPresented: pickerOpenBinding, arrowEdge: .bottom) {
                 pickerList(compactList: false)
                     .frame(width: compact ? 280.zoomed : Tokens.formMeasure)
                     .zoomRoot()
@@ -179,9 +179,9 @@ struct ActivityChooser: View {
 
     private func stepHighlight(by delta: Int) -> KeyPress.Result {
         let list = entries
-        if !pickerOpen.value {
+        if !isPickerOpen {
             guard delta > 0 else { return .ignored }
-            pickerOpen.value = true
+            pickerOpenBinding.wrappedValue = true
             nav.highlightedIndex = list.isEmpty ? nil : 0
             announceHighlight(in: list)
             return .handled
@@ -226,7 +226,7 @@ struct ActivityChooser: View {
     @discardableResult
     private func selectHighlighted() -> Bool {
         let list = entries
-        guard pickerOpen.value,
+        guard isPickerOpen,
               let index = nav.highlightedIndex,
               list.indices.contains(index) else { return false }
         switch list[index] {
@@ -239,7 +239,7 @@ struct ActivityChooser: View {
     }
 
     private func closePicker(refocus: Bool) {
-        pickerOpen.value = false
+        pickerOpenBinding.wrappedValue = false
         nav.highlightedIndex = nil
         nav.lastUnpinned = nil
         if refocus {
@@ -261,6 +261,44 @@ struct ActivityChooser: View {
         intentBinding.wrappedValue = name
         workTypeBinding.wrappedValue = type
         closePicker(refocus: true)
+    }
+}
+
+/// Hosts the inline suggestion list under the activity field.
+///
+/// The inline chooser sits inside containers whose height resizes synchronously
+/// without a SwiftUI layout animation (`NSPopover` in `PopoverNewSessionButton`
+/// and the menu-bar panel's `HeroCard`). Animating the enclosing `VStack` made
+/// SwiftUI spring `fieldBox` from the shifted vertical centre (±Δh/2), detaching
+/// it from the chevron button, and left the retiring list bleeding beneath the
+/// controls below on collapse. Keeping the stack's layout unanimated locks
+/// `fieldBox` in place on expand and collapse while the card itself settles in
+/// from its top edge on appear.
+private struct InlineActivityPickerCard<Content: View>: View {
+    let reduceMotion: Bool
+    @Environment(\.rendersStill) private var rendersStill
+    @ViewBuilder let content: Content
+    @State private var appeared = false
+
+    private var isSettled: Bool { reduceMotion || rendersStill || appeared }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+        content
+            .background(Tokens.Colour.surface, in: shape)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Tokens.Colour.line))
+            .opacity(isSettled ? 1 : 0)
+            .scaleEffect(isSettled ? 1 : 0.98, anchor: .top)
+            .onAppear {
+                if reduceMotion || rendersStill {
+                    appeared = true
+                } else {
+                    withAnimation(Tokens.Motion.reveal) {
+                        appeared = true
+                    }
+                }
+            }
     }
 }
 
@@ -290,7 +328,6 @@ private struct ActivityPickerList: View {
     let onSelectPinned: (SavedActivity) -> Void
     let onSelectRecent: (QuickStart) -> Void
     let onDismiss: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = catalog.allDefinitions.count
@@ -377,8 +414,11 @@ private struct ActivityPickerList: View {
                     .padding(.vertical, Tokens.Space.xs)
             }
         }
-        .animation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion),
-                   value: pinned)
+        // Keep section insertion/removal unanimated here: the list lives inside
+        // self-sizing `NSPopover` and menu-bar containers whose bounds snap
+        // synchronously when the Pinned header and divider appear or disappear,
+        // so animating the stack's vertical layout shifts rows by ±Δh/2.
+        // Individual pin glyphs still swap in place via `symbolSwap()`.
 
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             if allowsInnerScroll && listRowCount > scrollLimit {
