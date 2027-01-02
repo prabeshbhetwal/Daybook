@@ -270,10 +270,9 @@ enum SettingsHelpText {
 
     static let calendar: [HelpEntry] = [
         HelpEntry("Use my calendar", """
-            Shows how long you have before your next meeting and one task that fits. During a session the \
-            time left appears from 30 minutes before, and the menu bar counts down the last 5, without the \
-            meeting's name. Event details stay in memory \
-            only; Daybook saves only which calendars you turned off, by identifier, never names or events.
+            Sessions show the time left from 30 minutes before a meeting. The menu bar counts down the last 5, \
+            without its name. Event details stay in memory; Daybook saves only which calendars you turned off, \
+            by identifier, never names or events.
             """)
     ]
 
