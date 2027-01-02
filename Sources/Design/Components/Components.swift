@@ -366,7 +366,8 @@ struct MenuBarLabelView: View {
 /// runs, a pause mark when paused, a dot when a question is waiting. On a
 /// break the cup and the time left take the ring's and the clock's place.
 /// When Pomodoro is active it can replace the session clock, sit to its left
-/// or right, or stay quiet in the background.
+/// or right, or stay quiet in the background. For the last 5 minutes before a
+/// meeting its countdown takes the place of any other time.
 struct MenuBarLabel: View {
     let display: MenuBarDisplay
 
@@ -375,12 +376,12 @@ struct MenuBarLabel: View {
             HStack(spacing: 4) { // zoom: fixed, the menu bar is the system's
                 // The `.breakTime` category's own symbol.
                 Image(systemName: "cup.and.saucer.fill")
-                if let breakText = display.breakText {
+                if let breakText = display.meetingText ?? display.breakText {
                     Text(breakText)
                         .font(Tokens.Typography.menuBar)
                 }
             }
-        } else if display.pomodoroText != nil,
+        } else if display.meetingText == nil, display.pomodoroText != nil,
                   let composite = MenuBarGlyph.compositeImage(for: display) {
             // macOS `MenuBarExtra` flattens its label onto `NSStatusBarButton`
             // (at most one image and one plain title), so sibling views, inline
@@ -390,8 +391,9 @@ struct MenuBarLabel: View {
         } else {
             HStack(spacing: 4) { // zoom: fixed, the menu bar is the system's
                 leadingGlyph
-                if let text = display.time ?? display.pomodoroText {
-                    let dimmed = display.time != nil ? display.isPaused : display.isPomodoroPaused
+                if let text = display.meetingText ?? display.time ?? display.pomodoroText {
+                    let dimmed = display.meetingText == nil
+                        && (display.time != nil ? display.isPaused : display.isPomodoroPaused)
                     Text(text)
                         .font(Tokens.Typography.menuBar)
                         .foregroundStyle(dimmed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)) // ink: quiet, the system menu bar's own paused look

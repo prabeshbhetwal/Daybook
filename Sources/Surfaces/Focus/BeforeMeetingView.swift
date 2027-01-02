@@ -235,7 +235,7 @@ private struct BeforeMeetingBar: View {
     }
 }
 
-/// One quiet passive line in the existing session area from 5 minutes before a
+/// One quiet passive line in the existing session area from 30 minutes before a
 /// meeting while a session is running or paused.
 struct BeforeMeetingSessionLine: View {
     let line: String

@@ -96,8 +96,19 @@ extension Snapshotter {
     }
 
     static func beforeMeetingCalendarAccess(for scenario: SnapshotScenario) -> CalendarAccess {
-        guard scenario == .beforeMeetingSettingsDenied else { return .inert }
-        let reader = SnapshotCalendarReader(status: .denied)
+        let reader: SnapshotCalendarReader
+        switch scenario {
+        case .beforeMeetingSettingsDenied:
+            reader = SnapshotCalendarReader(status: .denied)
+        case .beforeMeetingSettingsCalendars:
+            reader = SnapshotCalendarReader(status: .fullAccess, calendars: [
+                CalendarInfo(id: "family-icloud", title: "Family", account: "iCloud"),
+                CalendarInfo(id: "family-google", title: "Family", account: "Google"),
+                CalendarInfo(id: "work", title: "Work", account: "Google"),
+            ])
+        default:
+            return .inert
+        }
         return CalendarAccess(reader: reader, isEnabled: { true }, workQueue: { $0() }, deliver: { $0() })
     }
 }

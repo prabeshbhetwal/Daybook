@@ -70,7 +70,8 @@ extension SelfTest {
                 .projectHistoryDetail, .projectsEmpty, .projectSuggestions, .agentHistoryWeek, .agentHistoryQuarter, .agentHistoryEmpty,
                 .finishLineRibbon, .finishLineQuiet, .finishLineMoment, .finishLineReview, .finishLineMorning,
                 .focusParking, .focusParked, .focusParkedMultiple,
-                .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon, .beforeMeetingSettingsDenied
+                .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon, .beforeMeetingSettingsDenied,
+                .beforeMeetingSettingsCalendars
             ]
 
             expect(SnapshotScenario.allCases == required,

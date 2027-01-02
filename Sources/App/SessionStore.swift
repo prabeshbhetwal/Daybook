@@ -107,8 +107,12 @@ final class SessionStore: ObservableObject {
     var beforeMeetingHistoryBuildCount = 0
     /// Idle Focus card for a meeting within 3 hours; nil otherwise or when calendar is off.
     @Published var beforeMeetingCard: BeforeMeetingCard?
-    /// Quiet one-line warning shown in the existing session area from 5 minutes before a meeting.
+    /// Quiet line shown in the existing session area from 30 minutes before a meeting.
     @Published var beforeMeetingSessionLine: String?
+    /// Minutes until the next meeting for the menu bar, in its last 5 minutes only.
+    @Published var beforeMeetingMenuMinutes: Int?
+    /// Keeps a turned-off calendar off when macOS changes its identifier. In memory only.
+    var calendarExclusionMemory = CalendarExclusionMemory()
     /// The clock the user sees: this piece of work today, across its
     /// stretches. A break or an absence splits the record — the timeline stays
     /// honest — but not the clock, so coming back from the kitchen picks up at

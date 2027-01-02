@@ -41,7 +41,7 @@ private struct CalendarSettingsPanel: View {
         SurfacePanel(title: "Calendar", layout: groups.layout) {
             groups.toggleRow(
                 "Use my calendar",
-                detail: "Shows free time before your next meeting and one task that fits.",
+                detail: "Shows how long you have before your next meeting, in Focus and the menu bar.",
                 isOn: useCalendarBinding
             )
 
@@ -123,6 +123,7 @@ private struct CalendarSettingsPanel: View {
                         if index > 0 { groups.rowDivider }
                         groups.toggleRow(
                             item.title,
+                            detail: item.accountNote(in: calendar.calendars),
                             isOn: Binding(
                                 get: { model.isCalendarIncluded(item.id) },
                                 set: { model.setCalendarIncluded($0, id: item.id) }

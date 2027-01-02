@@ -17,6 +17,48 @@ enum CalendarAuthorizationStatus: String, Equatable {
 struct CalendarInfo: Identifiable, Equatable {
     let id: String
     let title: String
+    /// The account the calendar belongs to, such as iCloud or a mail address.
+    var account = ""
+
+    /// The account, when another calendar in the list has the same name and
+    /// the two could not be told apart without it.
+    func accountNote(in calendars: [CalendarInfo]) -> String? {
+        guard !account.isEmpty, calendars.contains(where: {
+            $0.id != id && $0.title.localizedCaseInsensitiveCompare(title) == .orderedSame
+        }) else { return nil }
+        return account
+    }
+}
+
+/// Keeps a calendar turned off when macOS gives it a new identifier, which a
+/// full sync can do. Only identifiers are saved, so the names it compares are
+/// the ones read since Daybook opened, in memory.
+struct CalendarExclusionMemory {
+    private var seen: [String: CalendarInfo] = [:]
+
+    /// The calendars never seen before that stand in for a turned-off one
+    /// which has gone: same name, same account. When more arrive than were
+    /// turned off, which one it was cannot be told, so none is hidden.
+    mutating func replacements(in calendars: [CalendarInfo], excluded: Set<String>) -> Set<String> {
+        let gone = excluded.subtracting(calendars.map(\.id)).compactMap { seen[$0] }
+        let new = calendars.filter { seen[$0.id] == nil }
+        var found: Set<String> = []
+        for calendar in new {
+            func isNamesake(_ other: CalendarInfo) -> Bool {
+                other.title == calendar.title && other.account == calendar.account
+            }
+            let replaced = gone.filter(isNamesake)
+            guard !replaced.isEmpty, new.filter(isNamesake).count <= replaced.count else { continue }
+            found.insert(calendar.id)
+            // One for one: a namesake still missing waits for a later sync,
+            // and once all are back another of that name is a new calendar.
+            if let old = replaced.first(where: { seen[$0.id] != nil }) { seen[old.id] = nil }
+        }
+        for calendar in calendars { seen[calendar.id] = calendar }
+        return found
+    }
+
+    mutating func forget() { seen = [:] }
 }
 
 /// Memory-only projection of one calendar event. Only title, start, end,
@@ -127,8 +169,10 @@ enum BeforeMeeting {
     static let lookahead: TimeInterval = 3 * 3_600
     /// Under 10 minutes, show the free time alone without suggesting work.
     static let minimumGapForSuggestion: TimeInterval = 10 * 60
-    /// During a running session, show one quiet line from 5 minutes before.
-    static let sessionWarningLead: TimeInterval = 5 * 60
+    /// During a session, one quiet line says how long is left from 30 minutes before.
+    static let sessionLineLead: TimeInterval = 30 * 60
+    /// For the last 5 minutes the menu bar counts down, whatever else is going on.
+    static let menuBarLead: TimeInterval = 5 * 60
     /// Minimum completed past focus sessions of an activity before claiming it fits.
     static let minimumPastSessions = 3
     /// Only focus sessions from the last 60 days inform typical session length.
@@ -138,7 +182,7 @@ enum BeforeMeeting {
 
     /// One-sentence explanation shown when turning on "Use my calendar".
     static let consentExplanation =
-        "Daybook reads only event titles, start and end times, status and availability in memory, "
+        "Daybook reads only calendar and account names, event titles, start and end times, status and availability in memory, "
         + "and saves locally only which calendars you turned off, by identifier, never names or events."
 
     /// Pre-grouped focus session lengths from the recent history window so
@@ -208,18 +252,16 @@ enum BeforeMeeting {
     }
 
     /// Selects the next qualifying meeting within `lookahead` after `now`.
-    /// Returns nil when a qualifying meeting is already under way, or when none
-    /// starts within `lookahead`. Overlapping upcoming events use the earliest start.
+    /// An event already under way never hides the next one: a long block such as
+    /// "Work 9 to 5" holds meetings, and back-to-back meetings need the warning most.
+    /// Returns nil when none starts within `lookahead`. Overlapping upcoming
+    /// events use the earliest start.
     static func nextMeeting(from events: [CalendarEvent],
                             now: Date,
                             excludedCalendarIDs: Set<String> = [],
                             lookahead: TimeInterval = lookahead) -> UpcomingMeeting? {
         let qualifying = events.filter {
             $0.countsAsMeeting && !excludedCalendarIDs.contains($0.calendarID)
-        }
-        // If any qualifying meeting is currently under way, show nothing until it ends.
-        if qualifying.contains(where: { $0.start <= now && now < $0.end }) {
-            return nil
         }
         let upcoming = qualifying
             .filter {
@@ -239,7 +281,20 @@ enum BeforeMeeting {
                                end: next.end)
     }
 
-    /// True when a qualifying meeting is ongoing or starts within `horizon`.
+    /// True during a meeting, when the time until the next one is not free and no
+    /// work is suggested. An event longer than `lookahead` is a block of the day
+    /// that holds other work, such as a shift, so it does not count.
+    static func isInMeeting(_ events: [CalendarEvent],
+                            now: Date,
+                            excludedCalendarIDs: Set<String> = []) -> Bool {
+        events.contains {
+            $0.countsAsMeeting && !excludedCalendarIDs.contains($0.calendarID)
+                && $0.start <= now && now < $0.end
+                && $0.end.timeIntervalSince($0.start) <= lookahead
+        }
+    }
+
+    /// True when a qualifying meeting starts within `horizon`.
     /// Used by the existing ticker keep-alive so Focus updates on time even
     /// when app recording is off, without ticking when no event is near.
     static func hasNearbyEvent(in events: [CalendarEvent],
@@ -250,7 +305,6 @@ enum BeforeMeeting {
             guard event.countsAsMeeting, !excludedCalendarIDs.contains(event.calendarID) else {
                 return false
             }
-            if event.start <= now && now < event.end { return true }
             let delta = event.start.timeIntervalSince(now)
             return delta > 0 && delta <= horizon
         }
@@ -328,8 +382,7 @@ enum BeforeMeeting {
         )
     }
 
-    /// Builds the idle Focus card, or nil when no meeting is within 3 hours or
-    /// one is currently under way.
+    /// Builds the idle Focus card, or nil when no meeting is within 3 hours.
     static func card(events: [CalendarEvent],
                      candidates: [BeforeMeetingCandidate],
                      records: [SessionRecord],
@@ -344,25 +397,32 @@ enum BeforeMeeting {
         }
         let gap = meeting.start.timeIntervalSince(now)
         guard gap > 0 else { return nil }
-        let suggestion = chooseSuggestion(gap: gap, candidates: candidates, records: records,
+        let open = isInMeeting(events, now: now, excludedCalendarIDs: excludedCalendarIDs) ? [] : candidates
+        let suggestion = chooseSuggestion(gap: gap, candidates: open, records: records,
                                           now: now, calendar: calendar)
         return card(meeting: meeting, gap: gap, suggestion: suggestion)
     }
 
-    /// Quiet one-line warning for the existing session area during a session,
-    /// shown only from 5 minutes before the next qualifying meeting.
+    /// Quiet line for the existing session area during a session, shown only
+    /// from 30 minutes before the next qualifying meeting.
     static func sessionWarningLine(events: [CalendarEvent],
                                    now: Date,
                                    excludedCalendarIDs: Set<String> = []) -> String? {
         guard let meeting = nextMeeting(from: events,
                                         now: now,
                                         excludedCalendarIDs: excludedCalendarIDs,
-                                        lookahead: sessionWarningLead) else {
+                                        lookahead: sessionLineLead) else {
             return nil
         }
-        let gap = meeting.start.timeIntervalSince(now)
-        guard gap > 0, gap <= sessionWarningLead else { return nil }
-        return sessionWarningText(gap: gap, title: meeting.title)
+        return sessionWarningText(gap: meeting.start.timeIntervalSince(now), title: meeting.title)
+    }
+
+    /// Whole minutes left for the menu bar, or nil outside the last 5 minutes.
+    static func menuBarMinutes(events: [CalendarEvent],
+                               now: Date,
+                               excludedCalendarIDs: Set<String> = []) -> Int? {
+        nextMeeting(from: events, now: now, excludedCalendarIDs: excludedCalendarIDs, lookahead: menuBarLead)
+            .map { max(1, Int(ceil($0.start.timeIntervalSince(now) / 60))) }
     }
 
     /// Maps the user's opt-in setting and macOS EventKit authorization to the

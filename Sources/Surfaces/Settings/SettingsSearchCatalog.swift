@@ -206,9 +206,9 @@ extension SettingsSearchEngine {
             keywords: ["resume", "continue today", "offer to continue for", "window", "next step"]),
         SettingsSearchEntry(
             id: "focus.calendar", title: "Use my calendar",
-            subtitle: "Show free time before your next meeting and one piece of work that fits.",
+            subtitle: "Show how long you have before your next meeting, in Focus and the menu bar.",
             panelTitle: "Calendar", section: .focus,
-            keywords: ["calendar", "calendars", "meetings", "events", "schedule", "free time", "before meeting", "gap", "permission"]),
+            keywords: ["calendar", "calendars", "meetings", "events", "schedule", "free time", "before meeting", "gap", "menu bar countdown", "permission"]),
 
         // Session Categories
         SettingsSearchEntry(

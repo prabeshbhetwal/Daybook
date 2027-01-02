@@ -8,11 +8,11 @@ import SwiftUI
 /// async out-of-order fetch handling, no-duplicate presentation and privacy.
 enum BeforeMeetingChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
-        ("Meeting selection filters timed active events, picks earliest overlap and hides during ongoing meetings",
+        ("Meeting selection filters timed active events, picks earliest overlap and is never hidden by one under way",
          eventFilteringAndMeetingSelection),
         ("Work suggestions require 3+ focus sessions of 5+ min from the last 60 days, open work only, and skip archive work without a meeting",
          typicalSessionLengthAndFitRule),
-        ("Running sessions show one quiet line from 5 minutes before a meeting and hide during breaks or away",
+        ("Running sessions show one quiet line from 30 minutes before a meeting and hide it during breaks or away",
          runningSessionQuietLineAndSuppression),
         ("Start rechecks at click time: rejects expired offers, running sessions, deleted work and no-longer-fitting gaps",
          startingSuggestionAndClickRechecks),
@@ -133,11 +133,12 @@ enum BeforeMeetingChecks: CheckSuite {
                "expected '42 min until Design review', got \(BeforeMeeting.gapHeadline(gap: 42 * 60, title: "Design review"))",
                &problems)
 
-        // Ongoing qualifying meeting suppresses everything until its exact end.
+        // A meeting under way never hides the next one.
         let ongoing = CalendarEvent(title: "Standup", start: now.addingTimeInterval(-900),
                                     end: now.addingTimeInterval(900), calendarID: "work")
-        expect(BeforeMeeting.nextMeeting(from: [ongoing, realMeeting], now: now) == nil,
-               "an ongoing meeting must suppress upcoming meetings until it ends", &problems)
+        let during = BeforeMeeting.nextMeeting(from: [ongoing, realMeeting], now: now)
+        expect(during?.title == "Design review",
+               "the next meeting must show during another, got \(String(describing: during))", &problems)
         let rightAfterEnd = BeforeMeeting.nextMeeting(from: [ongoing, realMeeting], now: ongoing.end)
         expect(rightAfterEnd?.title == "Design review",
                "once the ongoing meeting ends, the next meeting should appear, got \(String(describing: rightAfterEnd))",
@@ -390,7 +391,7 @@ enum BeforeMeetingChecks: CheckSuite {
             let reader = AsyncFakeCalendarReader()
             reader.status = .fullAccess
             reader.calendars = [CalendarInfo(id: "work", title: "Work")]
-            let meetingStart = clock.value.addingTimeInterval(20 * 60)
+            let meetingStart = clock.value.addingTimeInterval(35 * 60)
             reader.events = [
                 CalendarEvent(title: "Design review", start: meetingStart,
                               end: meetingStart.addingTimeInterval(1_800), calendarID: "work")
@@ -401,20 +402,26 @@ enum BeforeMeetingChecks: CheckSuite {
             store.attach(calendar: access)
             store.refresh()
 
-            expect(store.beforeMeetingCard?.headline == "20 min until Design review"
+            expect(store.beforeMeetingCard?.headline == "35 min until Design review"
                    && store.beforeMeetingSessionLine == nil,
                    "idle store should show card and no session line", &problems)
 
             store.start(intent: "Coding", workType: .deepWork)
             expect(store.beforeMeetingCard == nil && store.beforeMeetingSessionLine == nil,
-                   "during a session > 5 min before meeting, show nothing", &problems)
+                   "during a session > 30 min before meeting, show nothing", &problems)
 
-            clock.advance(14 * 60)
+            clock.advance(4 * 60)
             store.updateTimeDrivenFigures()
             expect(store.beforeMeetingSessionLine == nil,
-                   "at 6 min before meeting, running session must still show nothing", &problems)
+                   "at 31 min before meeting, running session must still show nothing", &problems)
 
             clock.advance(60)
+            store.updateTimeDrivenFigures()
+            expect(store.beforeMeetingSessionLine == "Design review in 30 min",
+                   "at 30 min the quiet line must appear, got \(String(describing: store.beforeMeetingSessionLine))",
+                   &problems)
+
+            clock.advance(25 * 60)
             store.updateTimeDrivenFigures()
             expect(store.beforeMeetingCard == nil
                    && store.beforeMeetingSessionLine == "Design review in 5 min",
@@ -426,7 +433,7 @@ enum BeforeMeetingChecks: CheckSuite {
                    "on a break, before-meeting card and line must hide", &problems)
             store.endBreak()
             expect(store.beforeMeetingSessionLine == "Design review in 5 min",
-                   "ending break restores quiet 5-minute line while session runs", &problems)
+                   "ending break restores the quiet line while session runs", &problems)
 
             store.markAway()
             expect(store.beforeMeetingCard == nil && store.beforeMeetingSessionLine == nil,
@@ -659,14 +666,8 @@ enum BeforeMeetingChecks: CheckSuite {
             // Advance 30m -> meeting starts -> card disappears on time!
             clock.advance(30 * 60)
             store.runTick()
-            expect(store.beforeMeetingCard == nil && store.hasScheduledTicker,
-                   "card must disappear as meeting starts while ticker watches ongoing meeting end", &problems)
-
-            // Advance 30m -> meeting ends with no further nearby events -> ticker stops cleanly!
-            clock.advance(30 * 60)
-            store.runTick()
             expect(store.beforeMeetingCard == nil && !store.hasScheduledTicker,
-                   "once nearby meeting ends with nothing else near, ticker must stop cleanly", &problems)
+                   "card must disappear as the meeting starts, and the ticker stop with nothing else near", &problems)
 
             return problems
         }
@@ -798,11 +799,12 @@ enum BeforeMeetingChecks: CheckSuite {
             expect(access.events.first?.title == "Meeting 1",
                    "initial fetch should publish Meeting 1", &problems)
 
-            // EKEventStoreChanged drops old snapshot IMMEDIATELY and starts Fetch 2.
+            // EKEventStoreChanged starts Fetch 2 and keeps what was read until it lands.
             reader.events = m2
             reader.postStoreChanged()
-            expect(access.events.isEmpty && store.beforeMeetingCard == nil && pendingWork.count == 1,
-                   "EKEventStoreChanged must stop using the old snapshot immediately", &problems)
+            expect(access.events.first?.title == "Meeting 1" && store.beforeMeetingCard != nil
+                   && pendingWork.count == 1,
+                   "a calendar change must queue a read without blanking the card", &problems)
 
             // Run Fetch 2 on background queue (holds delivery in pendingDeliver[0]).
             pendingWork.removeFirst()()
@@ -824,10 +826,10 @@ enum BeforeMeetingChecks: CheckSuite {
                    "out-of-order older fetch must never overwrite newer result, got \(String(describing: access.events.first?.title))",
                    &problems)
 
-            // Time-zone change drops old snapshot immediately.
+            // So does a time-zone change.
             center.post(name: .NSSystemTimeZoneDidChange, object: nil)
-            expect(access.events.isEmpty && pendingWork.count == 1,
-                   "time-zone change must clear old snapshot and queue refresh", &problems)
+            expect(!access.events.isEmpty && pendingWork.count == 1,
+                   "time-zone change must queue a read and keep the old one until then", &problems)
 
             // Off then on during an in-flight fetch: newest fetch is NEVER dropped and wins!
             // Run the TZ-triggered fetch (captures m3, delivery held), then toggle off -> on -> Fetch 4.
@@ -848,10 +850,10 @@ enum BeforeMeetingChecks: CheckSuite {
                    "after off-then-on mid-fetch, newest fetch must win, got \(String(describing: access.events.first?.title))",
                    &problems)
 
-            // Wake invalidation drops old snapshot immediately.
+            // And a wake.
             access.invalidateAndRefreshIfEnabled()
-            expect(access.events.isEmpty && pendingWork.count == 1,
-                   "wake invalidation must drop old snapshot immediately", &problems)
+            expect(!access.events.isEmpty && pendingWork.count == 1,
+                   "a wake must queue a read and keep the old one until then", &problems)
 
             // Access revocation drops cache and stops observing.
             reader.status = .denied
@@ -1077,8 +1079,9 @@ enum BeforeMeetingChecks: CheckSuite {
             reader.status = .fullAccess
             let secretTitle = "Quarterly Board Secret XYZ"
             let secretCalName = "Board Calendar Secret"
+            let secretAccount = "Secret Account Name"
             reader.calendars = [
-                CalendarInfo(id: "cal-secret-1", title: secretCalName),
+                CalendarInfo(id: "cal-secret-1", title: secretCalName, account: secretAccount),
                 CalendarInfo(id: "cal-off-id", title: "Personal Secret Calendar"),
             ]
             reader.events = [
@@ -1139,6 +1142,7 @@ enum BeforeMeetingChecks: CheckSuite {
                                  ("Ask", askPrivacy), ("diagnostics", diagReport)] {
                 expect(!text.contains(secretTitle)
                        && !text.contains(secretCalName)
+                       && !text.contains(secretAccount)
                        && !text.contains("Personal Secret Calendar"),
                        "calendar names and events must never appear in \(name)", &problems)
             }
