@@ -235,8 +235,8 @@ enum AgentTimeline {
     }
 
     /// Puts all the work of one absence in one group, however many agents and
-    /// pauses it had. A group belongs to the absence that holds at least half
-    /// of it, and work beside an absence keeps its own row.
+    /// pauses it had. Work that began before it, or went on after it, keeps its
+    /// own row, unless it is too short for one.
     static func gathering(_ groups: [Group], whileAway absences: [DateInterval]) -> [Group] {
         let absences = absences.filter { $0.duration >= AgentPresence.window }.sorted { $0.start < $1.start }
         guard !absences.isEmpty else { return groups }
@@ -244,11 +244,35 @@ enum AgentTimeline {
         var result: [Group] = []
         for group in groups {
             let span = DateInterval(start: group.start, end: max(group.start, group.end))
-            let home = absences.firstIndex { absence in
-                span.duration > 0 ? (absence.intersection(with: span)?.duration ?? 0) * 2 >= span.duration
-                    : absence.holds(span.start)
+            guard span.duration > 0 else {
+                if let home = absences.firstIndex(where: { $0.holds(span.start) }) {
+                    gathered[home, default: []].append(group)
+                } else { result.append(group) }
+                continue
             }
-            if let home { gathered[home, default: []].append(group) } else { result.append(group) }
+            func touches(_ absence: DateInterval, _ piece: DateInterval) -> Bool {
+                absence.start < piece.end && absence.end > piece.start
+            }
+            func long(_ pieces: [DateInterval]) -> [DateInterval] { pieces.filter { $0.duration >= AgentPresence.window } }
+            var beside = long(AgentLane.subtracting(absences, from: [span]))
+            var during = AgentLane.subtracting(beside, from: [span])
+            if !beside.isEmpty {
+                during = long(during)
+                beside = AgentLane.subtracting(during, from: [span])
+            }
+            let away = absences.reduce(0) { $0 + ($1.intersection(with: span)?.duration ?? 0) }
+            guard away > 0, !during.isEmpty, !beside.isEmpty || away * 2 >= span.duration else {
+                result.append(group)
+                continue
+            }
+            let pieces = (beside + during).sorted { $0.start < $1.start }
+            for (index, piece) in pieces.enumerated() {
+                let runs = group.runs.compactMap { part(of: $0, in: piece, isLast: index == pieces.count - 1) }
+                guard !runs.isEmpty else { continue }
+                if during.contains(piece), let home = absences.firstIndex(where: { touches($0, piece) }) {
+                    gathered[home, default: []].append(Group(runs: runs))
+                } else { result.append(Group(runs: runs)) }
+            }
         }
         result += gathered.values.map { Group(runs: $0.flatMap(\.runs), whileAway: true) }
         return result.map { group in
@@ -257,6 +281,18 @@ enum AgentTimeline {
             group.awayWork = AgentLane.subtracting(AgentLane.subtracting(absences, from: work), from: work)
             return group
         }.sorted { $0.start < $1.start }
+    }
+
+    /// What of `run` falls in one of the pieces its group is cut into.
+    private static func part(of run: Run, in piece: DateInterval, isLast: Bool) -> Run? {
+        func holds(_ moment: Date) -> Bool {
+            moment >= piece.start && (moment < piece.end || isLast && moment == piece.end)
+        }
+        guard !run.ranges.isEmpty else { return holds(run.start) ? run : nil }
+        let ranges = run.ranges.compactMap { $0.intersection(with: piece) }.filter { $0.duration > 0 }
+        guard let first = ranges.first, let last = ranges.last else { return nil }
+        return Run(tool: run.tool, kind: run.kind, start: first.start, ranges: ranges,
+                   ongoing: run.ongoing && last.end == run.end)
     }
 
     static func participation(in session: Session, activity: [Activity]) -> Participation? {

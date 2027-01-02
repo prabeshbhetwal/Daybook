@@ -449,10 +449,13 @@ extension SessionStore {
         guard close > day.start else { return [] }
         var result: [DateInterval] = []
         let first = min(close, used.map(\.start).min() ?? close)
-        if first > day.start, let before = calendar.date(byAdding: .day, value: -1, to: day.start),
-           let lastUse = effectiveUsageSnapshot?.sessions(touching: before).map(\.end).max(), lastUse <= day.start {
-            result += timeAway(from: lastUse, to: first).filter { $0.end > day.start }
-                .map { DateInterval(start: max(day.start, $0.start), end: $0.end) }
+        if first > day.start, let before = calendar.date(byAdding: .day, value: -1, to: day.start) {
+            // With no app use from the day before, what the Mac did then says.
+            let lastUse = effectiveUsageSnapshot?.sessions(touching: before).map(\.end).max() ?? before
+            if lastUse <= day.start {
+                result += timeAway(from: lastUse, to: first).filter { $0.end > day.start }
+                    .map { DateInterval(start: max(day.start, $0.start), end: $0.end) }
+            }
         }
         if let last = used.map(\.end).max(), last < close {
             result += timeAway(from: last, to: close)

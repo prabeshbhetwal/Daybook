@@ -181,8 +181,19 @@ enum AwayAgentWorkChecks: CheckSuite {
         let partly = AgentTimeline.gathering(AgentTimeline.groups(AgentTimeline.runs([
             work("codex-cli", 0, 60), work("claude-code", 100, 200),
         ])), whileAway: [span(10, 50), span(180, 220)])
-        expect(partly.map(\.whileAway) == [true, false] && partly.map(\.awayWork) == [[span(10, 50)], [span(180, 200)]],
-               "only the time inside an absence is time away, got \(partly.map(\.awayWork))", &problems)
+        expect(partly.map(\.ranges) == [[span(0, 10)], [span(10, 50)], [span(50, 60)], [span(100, 180)], [span(180, 200)]]
+               && partly.map(\.whileAway) == [false, true, false, false, true],
+               "a run is cut where the person left and came back, got \(partly.map(\.ranges))", &problems)
+        let two = AgentTimeline.gathering(AgentTimeline.groups(AgentTimeline.runs([
+            work("codex-cli", 0, 180), work("claude-code", 70, 110),
+        ])), whileAway: [span(60, 120)])
+        expect(two.map(\.whileAway) == [false, true, false] && two.map(\.tools.count) == [1, 2, 1]
+               && two.map(\.awayWork) == [[], [span(60, 120)], []],
+               "an absence inside a long run has its own Agent session, got \(two.map(\.ranges))", &problems)
+        let edges = AgentTimeline.gathering(AgentTimeline.groups(AgentTimeline.runs([work("codex-cli", 8, 53)])),
+                                            whileAway: [span(10, 50)])
+        expect(edges.map(\.ranges) == [[span(8, 53)]] && edges.map(\.awayWork) == [[span(10, 50)]],
+               "minutes at either end make no rows of their own, got \(edges.map(\.ranges))", &problems)
         let alone = AgentTimeline.gathering([other], whileAway: [span(190, 220)])
         expect(alone.first?.whileAway == true && alone.first?.storyPurpose == nil,
                "one tool on its own is an Agent session too", &problems)
@@ -473,6 +484,8 @@ enum AwayAgentWorkChecks: CheckSuite {
             expect(before.isEmpty, "work after the unlock is not time away, got \(before)", &problems)
             let during = away(80, 110)
             expect(during == [span(85, 107)], "work behind the lock is, got \(during)", &problems)
+            let night = away(-600, 12)
+            expect(night == [span(0, 12)], "a lock from the night before ends at its unlock, got \(night)", &problems)
             let inside = away(80, 110, pause: true)
             expect(inside == [span(85, 107)], "and so is work behind a lock inside a session, got \(inside)", &problems)
             return problems
@@ -482,12 +495,12 @@ enum AwayAgentWorkChecks: CheckSuite {
     private static func foldedRunsKeepAwayWork() -> [String] {
         let groups = AgentTimeline.gathering(AgentTimeline.groups(AgentTimeline.runs([
             work("claude-code", 0, 30), work("claude-code", 60, 90),
-        ])), whileAway: [span(20, 40), span(80, 100)])
+        ])), whileAway: [span(27, 40), span(87, 100)])
         let rows = groups.reversed().map { StoryTimelineItem.moment(.agent($0)) }.groupingCodingRuns()
         guard rows.count == 1, case .moment(.agent(let folded)) = rows[0] else {
             return ["expected one folded row, got \(rows.map(\.id))"]
         }
-        return folded.awayWork == [span(20, 30), span(80, 90)] ? []
+        return folded.awayWork == [span(27, 30), span(87, 90)] ? []
             : ["the folded row lost its time away, got \(folded.awayWork)"]
     }
 
