@@ -116,7 +116,7 @@ private struct ReleaseNoteSections: View {
         VStack(alignment: .leading, spacing: Tokens.Space.l) {
             ForEach(Array(note.sections.enumerated()), id: \.offset) { _, section in
                 HStack(alignment: .top, spacing: Tokens.Space.m) {
-                    Image(systemName: Self.symbol(for: section.title))
+                    Image(systemName: ReleaseNoteSymbol.name(for: section.title))
                         .font(Tokens.Typography.headline)
                         .foregroundStyle(StoryStyle.action)
                         .frame(width: 28.zoomed)
@@ -145,8 +145,10 @@ private struct ReleaseNoteSections: View {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
     }
+}
 
-    /// The first word a heading shares with this list picks its picture.
+enum ReleaseNoteSymbol {
+    /// The first of these that starts a word in a heading picks its picture.
     private static let symbols: [(word: String, symbol: String)] = [
         ("what's new", "sparkles"), ("calendar", "calendar"), ("meeting", "calendar"), ("pomodoro", "timer"),
         ("agent", "cpu"), ("menu bar", "menubar.rectangle"), ("break", "cup.and.saucer"), ("away", "moon.zzz"),
@@ -156,8 +158,11 @@ private struct ReleaseNoteSections: View {
         ("privacy", "hand.raised"), ("update", "arrow.down.circle"),
     ]
 
-    private static func symbol(for title: String) -> String {
-        symbols.first { title.localizedCaseInsensitiveContains($0.word) }?.symbol ?? "sparkles"
+    static func name(for title: String) -> String {
+        symbols.first {
+            title.range(of: "\\b" + NSRegularExpression.escapedPattern(for: $0.word),
+                        options: [.regularExpression, .caseInsensitive]) != nil
+        }?.symbol ?? "sparkles"
     }
 }
 

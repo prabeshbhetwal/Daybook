@@ -39,7 +39,7 @@ enum WhatsNewChecks: CheckSuite {
             let notes = ReleaseNote.parse(text)
             expect(notes.map(\.version) == ["1.10.0", "1.9.1"],
                    "only released versions with notes, got \(notes.map(\.version))", &problems)
-            guard let first = notes.first else { return problems }
+            guard let first = notes.first else { continue }
             expect(first.sections == [.init(title: "", items: ["Before any heading."]),
                                       .init(title: "Calendar", items: ["**One** tap carries on.", "Two."])],
                    "got \(first.sections)", &problems)
@@ -89,6 +89,8 @@ enum WhatsNewChecks: CheckSuite {
                    "closing it remembers the version", &problems)
             persistence.removeAll()
             expect(persistence.whatsNewReadVersion == nil, "erasing settings forgets it", &problems)
+            expect(ReleaseNoteSymbol.name(for: "Tasks") == "sparkles" && ReleaseNoteSymbol.name(for: "Breaks") == "cup.and.saucer",
+                   "a picture was chosen from the middle of a word", &problems)
             #if !MAS_BUILD
             let bundled = WhatsNew(version: AppCoordinator.runningVersion, notes: AppCoordinator.bundledReleaseNotes)
             expect(bundled != nil, "the app carries no notes for \(AppCoordinator.runningVersion)", &problems)

@@ -43,6 +43,12 @@ enum CalendarPlanChecks: CheckSuite {
                "tomorrow reaches back to its first meeting, got \(String(describing: day?.range))", &problems)
         expect(day?.longestClear?.duration == 4 * 3_600, "the longest clear time is the afternoon", &problems)
 
+        let block = CalendarPlan.glance(events: [event("On Call", 20, 260), event("Review", 60, 120)],
+                                        excludedCalendarIDs: [], now: ten, finishLine: nil,
+                                        tomorrowFinishLine: nil, calendar: calendar)
+        expect(block.next?.title == "Review",
+               "a four-hour block must not shorten breaks and rounds, got \(String(describing: block.next?.title))", &problems)
+
         let during = CalendarPlan.glance(events: events, excludedCalendarIDs: [], now: ten.addingTimeInterval(95 * 60),
                                          finishLine: nil, tomorrowFinishLine: nil, calendar: calendar)
         expect(during.underWay?.title == "Overlap" && during.untilFinish == nil,

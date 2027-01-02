@@ -137,11 +137,13 @@ enum CalendarPlan {
         // To the minute, so the surfaces are told once a minute and not once a second.
         let minute = calendar.dateInterval(of: .minute, for: now)?.start ?? now
         let current = underWay(in: meetings, at: now)
+        // An all-afternoon block is not a meeting to plan around, here as above.
+        let planned = events.filter { $0.end.timeIntervalSince($0.start) <= BeforeMeeting.lookahead }
         return CalendarGlance(
             meetings: meetings,
             underWay: current,
             underWayMinutes: current.map { Int(now.timeIntervalSince($0.start) / 60) },
-            next: BeforeMeeting.nextMeeting(from: events, now: now, excludedCalendarIDs: excludedCalendarIDs),
+            next: BeforeMeeting.nextMeeting(from: planned, now: now, excludedCalendarIDs: excludedCalendarIDs),
             untilFinish: finishLine.flatMap { finish in
                 finish > minute ? CalendarStretch(range: DateInterval(start: minute, end: finish), meetings: meetings) : nil
             },
