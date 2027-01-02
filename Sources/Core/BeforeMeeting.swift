@@ -50,8 +50,9 @@ struct CalendarExclusionMemory {
             let replaced = gone.filter(isNamesake)
             guard !replaced.isEmpty, new.filter(isNamesake).count <= replaced.count else { continue }
             found.insert(calendar.id)
-            // Replaced once; a later calendar of that name is a new one.
-            for old in replaced { seen[old.id] = nil }
+            // One for one: a namesake still missing waits for a later sync,
+            // and once all are back another of that name is a new calendar.
+            if let old = replaced.first(where: { seen[$0.id] != nil }) { seen[old.id] = nil }
         }
         for calendar in calendars { seen[calendar.id] = calendar }
         return found
