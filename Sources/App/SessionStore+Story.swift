@@ -39,6 +39,12 @@ extension SessionStore {
         }
         let liveOutside = bounds.holds(moment)
             && (model?.hasOpenOutsideAgentWork == true || !working.isEmpty)
+        // An absence counted as work was the session's after all.
+        var absences = engine.awayDecisions.filter { $0.decision != .mergeTime }.map(\.range)
+        if let pending = engine.pendingAwayRange, pending.end > pending.start {
+            absences.append(DateInterval(start: pending.start, end: pending.end))
+        }
+        absences = absences.filter { $0.end > bounds.start && $0.start < bounds.end }
         let key = StoryAgentTimelineCache.Key(
             bounds: bounds, sessions: evidenceRevision.sessions,
             decisions: engine.decisionHistoryRevision,
@@ -47,7 +53,7 @@ extension SessionStore {
             minute: running != nil || liveOutside ? Int(floor(moment.timeIntervalSince1970 / 60)) : nil,
             runningID: running.map { $0.recordID ?? $0.threadID },
             isPaused: running != nil && isPaused, isHandedOff: running != nil && engine.isHandedOff,
-            runningAgentStarts: running?.agentSpans?.map(\.start) ?? [])
+            runningAgentStarts: running?.agentSpans?.map(\.start) ?? [], absences: absences)
         return agentTimelineCache.read(key) {
             let recorded = model?.storyAgentIntervals(in: bounds) ?? []
             // A run that came in with the day began on the one before it.
@@ -103,7 +109,7 @@ extension SessionStore {
                        lane: running.agentSpans ?? [], live: true)
             }
             return AgentTimeline.day(in: bounds, sessions: sessions, activity: activity,
-                                     earlier: earlier.map(AgentTimeline.Activity.recorded))
+                                     earlier: earlier.map(AgentTimeline.Activity.recorded), absences: absences)
         }
     }
 

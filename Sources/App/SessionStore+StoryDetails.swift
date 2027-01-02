@@ -58,7 +58,8 @@ extension Array where Element == StoryTimelineItem {
         var pending: [AgentTimeline.Group] = []
         func flush() {
             guard let first = pending.first else { return }
-            let group = pending.count == 1 ? first : AgentTimeline.Group(runs: pending.reversed().flatMap(\.runs))
+            var group = pending.count == 1 ? first : AgentTimeline.Group(runs: pending.reversed().flatMap(\.runs))
+            group.awayWork = AgentLane.merged(pending.flatMap(\.awayWork))
             result.append(.moment(.agent(group)))
             pending.removeAll(keepingCapacity: true)
         }
@@ -444,26 +445,48 @@ extension SessionStore {
         let close = min(day.end, now())
         guard close > day.start else { return [] }
         let events = (machineEventLog?.events ?? []).filter { $0.at < close }
-        let left: Set<MachineEvent.Kind> = [.systemSleep, .userSwitchedOut, .lock, .displaySleep]
-        let back: Set<MachineEvent.Kind> = [.wake, .userSwitchedIn, .unlock, .displayWake, .macStarted]
-        /// Away by the last thing the Mac did since `start`, or, when it did
-        /// nothing, by how the app in use then ended.
-        func isAway(at end: Date, since start: Date, sessionsOn date: Date) -> Bool {
-            if let last = events.last(where: { $0.at < end && $0.at >= start.addingTimeInterval(-2)
-                && (left.contains($0.kind) || back.contains($0.kind)) }) { return left.contains(last.kind) }
+        /// Away from `start`, when the app in use then ended for want of input,
+        /// and from each lock or sleep, always until the Mac says the person is
+        /// back. Record app use can be off meanwhile.
+        func away(from start: Date, to end: Date, sessionsOn date: Date) -> [DateInterval] {
             let ended = effectiveUsageSnapshot?.sessions(touching: date).max { $0.end < $1.end }
-            return ended.map { $0.endReason == .idle && abs($0.end.timeIntervalSince(start)) < 1 } ?? false
+            let wentQuiet = ended.map { $0.endReason == .idle && abs($0.end.timeIntervalSince(start)) < 1 } ?? false
+            return Self.timeAway(from: start, to: end, wentQuiet: wentQuiet, events: events)
         }
         var result: [DateInterval] = []
         let first = min(close, used.map(\.start).min() ?? close)
         if first > day.start, let before = calendar.date(byAdding: .day, value: -1, to: day.start),
-           let lastUse = effectiveUsageSnapshot?.sessions(touching: before).map(\.end).max(), lastUse <= day.start,
-           isAway(at: day.start, since: lastUse, sessionsOn: before) {
-            result.append(DateInterval(start: day.start, end: first))
+           let lastUse = effectiveUsageSnapshot?.sessions(touching: before).map(\.end).max(), lastUse <= day.start {
+            result += away(from: lastUse, to: first, sessionsOn: before).filter { $0.end > day.start }
+                .map { DateInterval(start: max(day.start, $0.start), end: $0.end) }
         }
-        if let last = used.map(\.end).max(), last < close, isAway(at: close, since: last, sessionsOn: day.start) {
-            result.append(DateInterval(start: last, end: close))
+        if let last = used.map(\.end).max(), last < close {
+            result += away(from: last, to: close, sessionsOn: day.start)
         }
+        return result
+    }
+
+    /// When nobody was at the Mac between two uses of it, by what it did. A
+    /// locked Mac can wake by itself, so only an unlock ends a lock.
+    static func timeAway(from start: Date, to end: Date, wentQuiet: Bool, events: [MachineEvent]) -> [DateInterval] {
+        var result: [DateInterval] = []
+        var since = wentQuiet ? start : nil, locked = false
+        for event in events where event.at >= start.addingTimeInterval(-2) && event.at < end {
+            switch event.kind {
+            case .lock, .userSwitchedOut:
+                locked = true
+                since = since ?? max(start, event.at)
+            case .systemSleep, .displaySleep:
+                since = since ?? max(start, event.at)
+            case .unlock, .userSwitchedIn, .macStarted, .wake, .displayWake:
+                if event.kind == .wake || event.kind == .displayWake, locked { continue }
+                locked = false
+                if let began = since, event.at > began { result.append(DateInterval(start: began, end: event.at)) }
+                since = nil
+            default: continue
+            }
+        }
+        if let since, end > since { result.append(DateInterval(start: since, end: end)) }
         return result
     }
 

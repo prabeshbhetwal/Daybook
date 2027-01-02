@@ -23,6 +23,10 @@ enum AwayAgentWorkChecks: CheckSuite {
         ("The late question stops where new work began and can be answered", answeredLate),
         ("The late question survives a quit and a save that failed at first", askedAfterSetbacks),
         ("Time Daybook was not recording is not time away", unrecordedIsNotAway),
+        ("Agent work in an absence inside a session is not the session's", absenceInsideSession),
+        ("A lock ends at its unlock even when app use is not recorded", timeAwayFromEvents),
+        ("Folded coding runs keep the part done while away", foldedRunsKeepAwayWork),
+        ("The agent lane names every agent that worked in a stretch", laneNamesEveryAgent),
     ]
 
     private static let base = SelfTest.base
@@ -103,6 +107,20 @@ enum AwayAgentWorkChecks: CheckSuite {
         }
         SelfTest.expectClose(seconds(other.filter { $0.adapterID == AgentActivityModel.pingAdapterID }), 180,
                              "a terminal agent at work meanwhile keeps its time", &problems)
+        let bridged = saved { model, clock in
+            model.noteWorkOutsideSession(ping: nil, t3Working: false, recording: true, at: clock.value)
+            model.applyT3Snapshot(.active([turn]), at: clock.value)
+            failReads(model, clock, minutes: 10)
+            for _ in 1...4 {
+                clock.advance(60)
+                model.noteWorkOutsideSession(ping: clock.value, t3Working: false, recording: true, at: clock.value)
+            }
+            model.applyT3Snapshot(.active([turn]), at: clock.value)
+            clock.advance(5)
+            model.applyT3Snapshot(.idle, at: clock.value)
+        }
+        SelfTest.expectClose(seconds(bridged), 14 * 60,
+                             "pings during a bridged read are inside the run's own time", &problems)
         return problems
     }
 
@@ -319,6 +337,17 @@ enum AwayAgentWorkChecks: CheckSuite {
                "time recorded since is not counted twice, got \(later.archive.records.map(\.name))", &problems)
         expect(later.reviseAwayDecision(.continueSession, expectedID: question.id),
                "the absence can still be left uncounted", &problems)
+        let third = TestClock(base)
+        let (resumed, more) = working(third)
+        goQuiet(resumed, third, for: 2 * 3_600)
+        resumed.transition(on: .idleObserved(seconds: 0))
+        guard let asked = more.receipts.first else { return problems + ["the third absence was not asked about"] }
+        let part = SessionRecord(name: asked.name, workType: .deepWork, start: asked.range.start.addingTimeInterval(600),
+                                 end: asked.range.start.addingTimeInterval(1_200), workSeconds: 600,
+                                 threadID: asked.threadID)
+        expect(resumed.archive.append(part) == nil, "the fixture could not log a later stretch", &problems)
+        expect(!resumed.reviseAwayDecision(.mergeTime, expectedID: asked.id),
+               "another stretch of the same session is not counted twice", &problems)
         return problems
     }
 
@@ -364,6 +393,65 @@ enum AwayAgentWorkChecks: CheckSuite {
         morning?.transition(on: .idleObserved(seconds: 0))
         expect(morning != nil && asked.receipts.isEmpty, "a night explains itself after a quit too", &problems)
         return problems
+    }
+
+    private static func absenceInsideSession() -> [String] {
+        var problems: [String] = []
+        let session = AgentTimeline.Session(id: UUID(), bounds: span(0, 100), humanRanges: [span(0, 30), span(60, 100)],
+                                            worked: 70 * 60, lane: [])
+        let day = AgentTimeline.day(in: span(0, 200), sessions: [session], activity: [work("codex-cli", 10, 90)],
+                                    absences: [span(30, 60)])
+        expect(day.sessions[session.id]?.agent == [span(10, 30), span(60, 90)],
+               "the session keeps the work beside the absence, got \(String(describing: day.sessions[session.id]?.agent))",
+               &problems)
+        let gathered = AgentTimeline.gathering(day.outside, whileAway: [span(30, 60)])
+        expect(gathered.map(\.whileAway) == [true] && gathered.map(\.awayWork) == [[span(30, 60)]],
+               "the absence has its own Agent session, got \(gathered.map(\.ranges))", &problems)
+        return problems
+    }
+
+    private static func timeAwayFromEvents() -> [String] {
+        var problems: [String] = []
+        func event(_ kind: MachineEvent.Kind, _ minute: Double) -> MachineEvent { MachineEvent(kind: kind, at: at(minute)) }
+        let locks = SessionStore.timeAway(from: at(0), to: at(90), wentQuiet: false, events: [
+            event(.lock, 10), event(.systemSleep, 12), event(.wake, 20), event(.unlock, 30), event(.lock, 60),
+        ])
+        expect(locks == [span(10, 30), span(60, 90)], "an unlock ends a lock and a wake does not, got \(locks)", &problems)
+        let quiet = SessionStore.timeAway(from: at(0), to: at(90), wentQuiet: true, events: [
+            event(.displaySleep, 10), event(.displayWake, 40),
+        ])
+        expect(quiet == [span(0, 40)], "a display woken without a lock is a return, got \(quiet)", &problems)
+        let none = SessionStore.timeAway(from: at(0), to: at(90), wentQuiet: false, events: [])
+        expect(none.isEmpty, "nothing says anybody left, got \(none)", &problems)
+        return problems
+    }
+
+    private static func foldedRunsKeepAwayWork() -> [String] {
+        let groups = AgentTimeline.gathering(AgentTimeline.groups(AgentTimeline.runs([
+            work("claude-code", 0, 30), work("claude-code", 60, 90),
+        ])), whileAway: [span(20, 40), span(80, 100)])
+        let rows = groups.reversed().map { StoryTimelineItem.moment(.agent($0)) }.groupingCodingRuns()
+        guard rows.count == 1, case .moment(.agent(let folded)) = rows[0] else {
+            return ["expected one folded row, got \(rows.map(\.id))"]
+        }
+        return folded.awayWork == [span(20, 30), span(80, 90)] ? []
+            : ["the folded row lost its time away, got \(folded.awayWork)"]
+    }
+
+    private static func laneNamesEveryAgent() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let session = AgentTimeline.Session(id: UUID(), bounds: span(10, 60), humanRanges: [span(10, 60)],
+                                                worked: 50 * 60, lane: [])
+            let day = AgentTimeline.day(in: span(0, 200), sessions: [session], activity: [
+                work("claude-code", 0, 30), work("codex-cli", 20, 60),
+            ])
+            guard let detail = day.sessions[session.id], let range = detail.agent.first else { return ["no agent lane"] }
+            let label = StoryAgentStrip(detail: detail).agentLabel(for: range)
+            expect(label.contains("Claude Code, at work since") && label.hasSuffix("; Codex"),
+                   "both agents are named and only the first was already at work, got \(label)", &problems)
+            return problems
+        }
     }
 
     private static func unrecordedIsNotAway() -> [String] {

@@ -17,7 +17,10 @@ extension SessionEngine {
         }
         // The record it follows keeps the old clock's times, so its length is
         // no longer known.
-        if abs(delta) >= 60 { closedAbsence = nil }
+        if abs(delta) >= 60 {
+            closedAbsence = nil
+            refusedAbsence = nil
+        }
         guard state != .idle else {
             persist()
             return

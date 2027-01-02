@@ -123,23 +123,35 @@ extension SessionEngine {
     func noteClosedAbsence(after before: SessionState) {
         guard let result = lastLongAwayTransition, result.request.intent == .endOnly,
               let left = result.leftAt else { return }
-        let absence = ClosedAbsence(left: left, name: result.request.name, workType: result.request.workType,
+        var absence = ClosedAbsence(left: left, name: result.request.name, workType: result.request.workType,
                                     threadID: result.request.threadID, sessionStart: result.request.sessionStart)
+        let refused = refusedAbsence.flatMap { $0.isSame(as: absence) ? $0 : nil }
+        absence.lastSeen = refused?.lastSeen
+        absence.returned = refused?.returned
         let unexplained: Bool
         switch before {
         case .running, .awaitingUserDecision, .paused(.idle), .paused(.systemSleep), .paused(.watching):
             unexplained = true
         case .idle, .paused:
-            unexplained = refusedAbsence == absence
+            unexplained = refused != nil
         }
         refusedAbsence = unexplained && !result.outcome.applied ? absence : nil
         if result.outcome.applied { closedAbsence = unexplained ? absence : nil }
     }
 
+    /// Keeps the first input after an absence whose session's end is still to
+    /// be saved, so the time from then on is not asked about.
+    func noteReturnToRefusedEnd(on event: SessionEvent) {
+        guard let absence = refusedAbsence, absence.returned == nil, awayInterval == nil,
+              case .idleObserved(let seconds) = event, seconds < FocusConstants.awayDebounce else { return }
+        let lastInput = now().addingTimeInterval(-max(0, seconds))
+        if lastInput.timeIntervalSince(absence.left) >= 1 { refusedAbsence?.returned = lastInput }
+    }
+
     /// Whether the person is still to be asked about the absence that ended
     /// their last session. A long one will not be asked about at all.
     var awaitsReturn: Bool {
-        closedAbsence.map { interval(from: $0.left) < FocusConstants.defaultLongAwayCap } ?? false
+        closedAbsence.map { $0.returned != nil || interval(from: $0.left) < FocusConstants.defaultLongAwayCap } ?? false
     }
 
     /// Files the question about an absence that ended its session, at the
@@ -156,10 +168,11 @@ extension SessionEngine {
         }
         guard seconds < FocusConstants.awayDebounce, awayInterval == nil else { return nil }
         closedAbsence = nil
-        guard lastInput.timeIntervalSince(absence.left) < FocusConstants.defaultLongAwayCap else { return nil }
+        let returned = absence.returned ?? lastInput
+        guard returned.timeIntervalSince(absence.left) < FocusConstants.defaultLongAwayCap else { return nil }
         // Input while Daybook was closed: when they came back is not known, so
         // only the part it saw is asked about.
-        var back = min(lastInput, absence.lastSeen ?? lastInput)
+        var back = min(returned, absence.lastSeen ?? returned)
         if state != .idle { back = min(back, sessionStartDate) }
         if let next = archive.records.filter({ $0.end > absence.left && $0.start < back }).map(\.start).min() {
             back = min(back, next)

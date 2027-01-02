@@ -13,6 +13,7 @@ enum LongAwayRestoreChecks {
         ("A pressed pause past the cap ends the session; a shorter one resumes it", manualPausePastCap),
         ("A second absence past the cap while asked ends the session where it began", awaitingSecondAbsence),
         ("A refused long-away end stays paused with its Retry, never silently running", refusedLongAwayEnd),
+        ("A return while the long-away end could not be saved is where its question stops", refusedEndKeepsReturn),
         ("A break-app pause that turns into an absence past the cap ends where the pause began",
          distractionPausePastCap)
     ]
@@ -379,5 +380,34 @@ enum LongAwayRestoreChecks {
             return ["the absence was not asked about once its end was saved, got \(asked.map(\.range))"]
         }
         return []
+    }
+
+    private static func refusedEndKeepsReturn() -> [String] {
+        var problems: [String] = []
+        for quits in [false, true] {
+            let f = Fixture(); defer { f.close() }
+            guard f.asked(workFirst: 600), f.engine.decide(.continueSession) else { return ["setup answer failed"] }
+            f.at(600, .awayBegan(trigger: .screenLock))
+            let left = f.time
+            f.journalFailure = { "Terminal journal unavailable" }
+            f.at(cap + 60, .awayEnded)
+            f.at(10, .idleObserved(seconds: 0))
+            let back = f.time
+            f.at(2_700, .idleObserved(seconds: 0))
+            guard f.engine.state == .paused(reason: .away) else {
+                return ["quits \(quits): the refused end did not stay paused, got \(f.engine.state)"]
+            }
+            f.journalFailure = nil
+            if quits { f.relaunch(after: 60) }
+            var asked: [AwayDecisionReceipt] = []
+            f.engine.onClosedAbsenceEnded = { asked.append($0) }
+            f.at(60, .idleObserved(seconds: 0))
+            f.at(60, .idleObserved(seconds: 0))
+            if f.engine.state != .idle || asked.map(\.range) != [DateInterval(start: left, end: back)] {
+                problems.append("quits \(quits): expected one question up to the return \(back), "
+                    + "got \(asked.map(\.range)), \(f.engine.state)")
+            }
+        }
+        return problems
     }
 }

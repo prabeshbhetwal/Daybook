@@ -133,6 +133,7 @@ final class StoryAgentTimelineCache {
         let isPaused: Bool
         let isHandedOff: Bool
         let runningAgentStarts: [Date]
+        let absences: [DateInterval]
     }
 
     struct Entry {

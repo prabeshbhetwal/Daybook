@@ -252,13 +252,14 @@ struct StoryAgentStrip: View {
         detail.tools.filter { $0.kind.isWait || $0.duration == nil || $0.ongoing }
     }
 
-    private func agentLabel(for range: DateInterval) -> String {
+    func agentLabel(for range: DateInterval) -> String {
         let tools = AgentTimeline.orderedTools(detail.tools.filter { tool in
-            !tool.kind.isWait && tool.ranges.contains { $0.start <= range.start && range.end <= $0.end }
+            !tool.kind.isWait && tool.ranges.contains { $0.start < range.end && range.start < $0.end }
         }.map(\.tool))
         guard !tools.isEmpty else { return "Agent" }
         return tools.map { tool in
-            guard range.start <= detail.bounds.start, let since = detail.startedBefore[tool] else { return tool.name }
+            guard range.start <= detail.bounds.start, let since = detail.startedBefore[tool],
+                  detail.tools.contains(where: { $0.tool == tool && $0.start <= range.start }) else { return tool.name }
             return "\(tool.name), at work since \(Tokens.timeOfDayOnly(since))"
         }.joined(separator: tools.count > 1 && !detail.startedBefore.isEmpty ? "; " : ", ")
     }

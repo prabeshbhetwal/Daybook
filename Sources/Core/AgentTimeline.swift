@@ -185,8 +185,17 @@ enum AgentTimeline {
     }
 
     /// `earlier`: work before the day, for a run that came in with it.
+    /// `absences`: time away inside a session that went on after it. What
+    /// agents did then is not the session's.
     static func day(in bounds: DateInterval, sessions: [Session], activity: [Activity],
-                    earlier: [Activity] = []) -> Day {
+                    earlier: [Activity] = [], absences: [DateInterval] = []) -> Day {
+        let absences = AgentLane.merged(absences.filter { $0.duration >= AgentPresence.window })
+        func attended(_ session: Session) -> [DateInterval] {
+            guard absences.contains(where: { $0.start < session.bounds.end && $0.end > session.bounds.start }) else {
+                return [session.bounds]
+            }
+            return AgentLane.subtracting(absences, from: [session.bounds])
+        }
         let visible = activity.compactMap { item -> Activity? in
             if item.ongoing, item.start < bounds.start {
                 return Activity(tool: item.tool, kind: item.kind, start: bounds.start, end: nil, ongoing: true)
@@ -200,14 +209,15 @@ enum AgentTimeline {
         for session in sessions.sorted(by: {
             ($0.bounds.start, $0.bounds.end, $0.id.uuidString) < ($1.bounds.start, $1.bounds.end, $1.id.uuidString)
         }) {
-            let inside = remaining.compactMap { clipped($0, to: session.bounds) }
-            remaining = remaining.flatMap { outside($0, of: session.bounds) }
+            let pieces = attended(session)
+            let inside = pieces.flatMap { piece in remaining.compactMap { clipped($0, to: piece) } }
+            for piece in pieces { remaining = remaining.flatMap { outside($0, of: piece) } }
             if var detail = participation(in: session, activity: inside) {
                 detail.startedBefore = startsBefore(session.bounds.start, in: activity + earlier)
                 result.sessions[session.id] = detail
             }
         }
-        result.outside = groups(runs(remaining), avoiding: sessions.map(\.bounds))
+        result.outside = groups(runs(remaining), avoiding: sessions.flatMap(attended))
         return result
     }
 

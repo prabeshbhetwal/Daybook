@@ -170,6 +170,13 @@ struct ClosedAbsence: Codable, Equatable {
     /// Set when Daybook was closed during it: the last moment it was known to
     /// go on.
     var lastSeen: Date? = nil
+    /// The first input after it, when the session's end could not be saved
+    /// until later.
+    var returned: Date? = nil
+
+    func isSame(as other: ClosedAbsence) -> Bool {
+        threadID == other.threadID && sessionStart == other.sessionStart && abs(left.timeIntervalSince(other.left)) < 1
+    }
 }
 
 enum UserDecision: String, Codable, Equatable, CaseIterable {
@@ -583,6 +590,8 @@ struct PersistedState: Codable, Equatable {
     /// An absence that ended its session and has not been asked about yet.
     /// Nil in snapshots written before it was kept.
     var closedAbsence: ClosedAbsence? = nil
+    /// The same for a session whose end could not be saved.
+    var refusedAbsence: ClosedAbsence? = nil
 }
 
 extension PersistedState {
