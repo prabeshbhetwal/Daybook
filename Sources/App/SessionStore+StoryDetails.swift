@@ -475,7 +475,8 @@ extension SessionStore {
     }
 
     /// When nobody was at the Mac between two uses of it, by what it did. A
-    /// locked Mac can wake by itself, so only an unlock ends a lock.
+    /// locked Mac can wake by itself, so only an unlock ends a lock. Nothing is
+    /// known from when Daybook stops, and it says nothing of a lock it opens to.
     static func timeAway(from start: Date, to end: Date, wentQuiet: Bool, events: [MachineEvent]) -> [DateInterval] {
         var result: [DateInterval] = []
         var since = wentQuiet ? start : nil, locked = false
@@ -486,7 +487,8 @@ extension SessionStore {
                 since = since ?? max(start, event.at)
             case .systemSleep, .displaySleep:
                 since = since ?? max(start, event.at)
-            case .unlock, .userSwitchedIn, .macStarted, .wake, .displayWake:
+            case _ where MachineEvent.Kind.runEndings.contains(event.kind),
+                 .daybookStarted, .unlock, .userSwitchedIn, .macStarted, .wake, .displayWake:
                 if event.kind == .wake || event.kind == .displayWake, locked { continue }
                 locked = false
                 if let began = since, event.at > began { result.append(DateInterval(start: began, end: event.at)) }

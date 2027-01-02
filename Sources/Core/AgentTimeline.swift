@@ -236,10 +236,11 @@ enum AgentTimeline {
 
     /// Puts all the work of one absence in one group, however many agents and
     /// pauses it had. Work that began before it, or went on after it, keeps its
-    /// own row, unless it is too short for one.
-    static func gathering(_ groups: [Group], whileAway absences: [DateInterval]) -> [Group] {
-        let absences = absences.filter { $0.duration >= AgentPresence.window }.sorted { $0.start < $1.start }
-        guard !absences.isEmpty else { return groups }
+    /// own row, unless it is too short for one. A short absence, such as the
+    /// start of a night before midnight, makes no session but is still time away.
+    static func gathering(_ groups: [Group], whileAway known: [DateInterval]) -> [Group] {
+        guard !known.isEmpty else { return groups }
+        let absences = known.filter { $0.duration >= AgentPresence.window }.sorted { $0.start < $1.start }
         var gathered: [Int: [Group]] = [:]
         var result: [Group] = []
         for group in groups {
@@ -278,7 +279,7 @@ enum AgentTimeline {
         return result.map { group in
             var group = group
             let work = AgentLane.merged(group.lanes.flatMap(\.work))
-            group.awayWork = AgentLane.subtracting(AgentLane.subtracting(absences, from: work), from: work)
+            group.awayWork = AgentLane.subtracting(AgentLane.subtracting(known, from: work), from: work)
             return group
         }.sorted { $0.start < $1.start }
     }

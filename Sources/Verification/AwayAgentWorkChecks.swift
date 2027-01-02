@@ -194,6 +194,10 @@ enum AwayAgentWorkChecks: CheckSuite {
                                             whileAway: [span(10, 50)])
         expect(edges.map(\.ranges) == [[span(8, 53)]] && edges.map(\.awayWork) == [[span(10, 50)]],
                "minutes at either end make no rows of their own, got \(edges.map(\.ranges))", &problems)
+        let midnight = AgentTimeline.gathering(AgentTimeline.groups(AgentTimeline.runs([work("codex-cli", 0, 60)])),
+                                               whileAway: [span(57, 60)])
+        expect(midnight.map(\.whileAway) == [false] && midnight.map(\.awayWork) == [[span(57, 60)]],
+               "a few minutes away before midnight still count, got \(midnight.map(\.awayWork))", &problems)
         let alone = AgentTimeline.gathering([other], whileAway: [span(190, 220)])
         expect(alone.first?.whileAway == true && alone.first?.storyPurpose == nil,
                "one tool on its own is an Agent session too", &problems)
@@ -449,6 +453,10 @@ enum AwayAgentWorkChecks: CheckSuite {
             event(.displaySleep, 10), event(.displayWake, 40),
         ])
         expect(quiet == [span(0, 40)], "a display woken without a lock is a return, got \(quiet)", &problems)
+        let closed = SessionStore.timeAway(from: at(0), to: at(90), wentQuiet: false, events: [
+            event(.lock, 10), event(.quit, 20), event(.daybookStarted, 40),
+        ])
+        expect(closed == [span(10, 20)], "a lock is not known to last past a quit, got \(closed)", &problems)
         let none = SessionStore.timeAway(from: at(0), to: at(90), wentQuiet: false, events: [])
         expect(none.isEmpty, "nothing says anybody left, got \(none)", &problems)
         return problems
