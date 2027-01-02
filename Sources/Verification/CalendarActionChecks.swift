@@ -207,6 +207,14 @@ enum CalendarActionChecks: CheckSuite {
             expect(rig.store.startableMeeting == nil, "a finished meeting is still offered", &problems)
             rig.store.startMeeting(meeting)
             expect(rig.store.activeIntent == "Parser", "a late tap on a finished meeting switched work", &problems)
+
+            // A title that is only a category adds nothing to a named session in it.
+            rig.engine.stop()
+            rig.store.startQuick(QuickStart(id: "standup", name: "Standup", workType: .meetings))
+            rig.meet("Meetings", -1, 20)
+            rig.attach()
+            expect(rig.store.startableMeeting == nil && rig.store.activeIntent == "Standup",
+                   "a tap that could do nothing was offered", &problems)
             return problems
         }
     }

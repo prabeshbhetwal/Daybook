@@ -113,7 +113,8 @@ extension SessionStore {
         var found: [(start: Date, rank: Int, item: AskEventItem)] = []
         let projection = storyDayProjection(on: day, calendar: calendar)
         // A break an answer made is told by the answer, as the timeline has it.
-        let answered = Set(engine.awayDecisions.compactMap(\.insertedRecord?.id))
+        // A saved meeting has no answer row, whatever it was changed to since.
+        let answered = Set(engine.awayDecisions.compactMap { $0.filedMeeting == nil ? $0.insertedRecord?.id : nil })
         var breaks = 0, breakTime: TimeInterval = 0, answers = 0, pending = 0
         for case let .rest(rest) in projection.sessions where !answered.contains(rest.id) {
             breaks += 1

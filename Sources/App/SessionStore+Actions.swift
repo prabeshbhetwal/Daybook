@@ -110,6 +110,8 @@ extension SessionStore {
         guard let meeting = calendarGlance?.underWay, !hasUnresolvedAwayDecision, !automationWaits || !isIdle else { return nil }
         guard !isIdle else { return meeting }
         let resolved = SessionNaming.resolve(name: meeting.title, workType: meetingWorkType)
+        // A title that only names a category says no more than the session already does.
+        if resolved.name.isEmpty, resolved.workType == activeWorkType { return nil }
         let key = ContinuationPolicy.activityKey(name: resolved.name, workType: resolved.workType)
         return key == ContinuationPolicy.activityKey(name: activeIntent, workType: activeWorkType) ? nil : meeting
     }

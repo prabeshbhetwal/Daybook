@@ -672,7 +672,7 @@ extension SessionStore {
             // Finishing an away answer that was cut short can be what adds its focus.
             let awayRange: DateInterval?
             switch retry {
-            case .awayDecision(_, _, _, let id), .awayUndo(let id): awayRange = engine.awayDecision(id: id)?.range
+            case .awayDecision(_, _, _, let id, _), .awayUndo(let id): awayRange = engine.awayDecision(id: id)?.range
             default: awayRange = nil
             }
             let isReady = keepingClosedGoals(over: awayRange) { engine.prepareCorrection() }
