@@ -368,6 +368,7 @@ extension SelfTest {
             + BackgroundAgentAndSplitChecks.tests
             + CalendarPurposeChecks.tests
             + CalendarPlanChecks.tests
+            + CalendarReviewRhythmChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.
