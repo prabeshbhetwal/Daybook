@@ -18,7 +18,7 @@ extension SessionStore {
               calendarAccess.authorization.canReadEvents else {
             return false
         }
-        if beforeMeetingCard != nil || beforeMeetingSessionLine != nil {
+        if beforeMeetingCard != nil || beforeMeetingSessionLine != nil || beforeMeetingMenuMinutes != nil {
             return true
         }
         return BeforeMeeting.hasNearbyEvent(

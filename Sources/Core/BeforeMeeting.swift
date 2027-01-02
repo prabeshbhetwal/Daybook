@@ -37,16 +37,21 @@ struct CalendarExclusionMemory {
     private var seen: [String: CalendarInfo] = [:]
 
     /// The calendars never seen before that stand in for a turned-off one
-    /// which has gone: same name, same account.
+    /// which has gone: same name, same account. When more arrive than were
+    /// turned off, which one it was cannot be told, so none is hidden.
     mutating func replacements(in calendars: [CalendarInfo], excluded: Set<String>) -> Set<String> {
         let gone = excluded.subtracting(calendars.map(\.id)).compactMap { seen[$0] }
+        let new = calendars.filter { seen[$0.id] == nil }
         var found: Set<String> = []
-        for calendar in calendars where seen[calendar.id] == nil {
-            for old in gone where old.title == calendar.title && old.account == calendar.account {
-                found.insert(calendar.id)
-                // Replaced once; a later calendar of that name is a new one.
-                seen[old.id] = nil
+        for calendar in new {
+            func isNamesake(_ other: CalendarInfo) -> Bool {
+                other.title == calendar.title && other.account == calendar.account
             }
+            let replaced = gone.filter(isNamesake)
+            guard !replaced.isEmpty, new.filter(isNamesake).count <= replaced.count else { continue }
+            found.insert(calendar.id)
+            // Replaced once; a later calendar of that name is a new one.
+            for old in replaced { seen[old.id] = nil }
         }
         for calendar in calendars { seen[calendar.id] = calendar }
         return found

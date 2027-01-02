@@ -117,6 +117,15 @@ enum CalendarPurposeChecks: CheckSuite {
             f.persistence.excludedCalendarIDs.remove("new")
             access.invalidateAndRefreshIfEnabled()
             expect(!f.persistence.excludedCalendarIDs.contains("new"), "turning it on again must hold", &problems)
+
+            // Two that look the same, one of them off: neither is hidden by guesswork.
+            var memory = CalendarExclusionMemory()
+            func twins(_ first: String, _ second: String) -> [CalendarInfo] {
+                [first, second].map { CalendarInfo(id: $0, title: "Family", account: "iCloud") }
+            }
+            _ = memory.replacements(in: twins("a", "b"), excluded: ["a"])
+            let guessed = memory.replacements(in: twins("c", "d"), excluded: ["a"])
+            expect(guessed.isEmpty, "a calendar left on must not be turned off, got \(guessed.sorted())", &problems)
             return problems
         }
     }
@@ -183,8 +192,10 @@ enum CalendarPurposeChecks: CheckSuite {
             expect(MenuBarDisplay(f.store).accessibilityLabel.contains("Next meeting in 1 minute."),
                    "one minute, got \(MenuBarDisplay(f.store).accessibilityLabel)", &problems)
             f.clock.advance(60)
+            expect(f.store.needsBeforeMeetingTicker, "the clock must run until the countdown has cleared", &problems)
             f.store.updateTimeDrivenFigures()
             expect(MenuBarDisplay(f.store).meetingText == nil, "gone when the meeting starts", &problems)
+            expect(!f.store.needsBeforeMeetingTicker, "and rest once it has", &problems)
             _ = access
             return problems
         }
