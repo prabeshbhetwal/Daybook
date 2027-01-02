@@ -182,7 +182,8 @@ enum AgentTimeline {
     struct Day: Equatable {
         var sessions: [UUID: Participation] = [:]
         var outside: [Group] = []
-        /// The absences cut out of the sessions.
+        /// The time away inside the sessions, cut out of them where it is long
+        /// enough for a row of its own.
         var absences: [DateInterval] = []
     }
 
@@ -191,7 +192,8 @@ enum AgentTimeline {
     /// agents did then is not the session's.
     static func day(in bounds: DateInterval, sessions: [Session], activity: [Activity],
                     earlier: [Activity] = [], absences: [DateInterval] = []) -> Day {
-        let absences = AgentLane.merged(absences.filter { $0.duration >= AgentPresence.window })
+        let known = AgentLane.merged(absences)
+        let absences = known.filter { $0.duration >= AgentPresence.window }
         func attended(_ session: Session) -> [DateInterval] {
             guard absences.contains(where: { $0.start < session.bounds.end && $0.end > session.bounds.start }) else {
                 return [session.bounds]
@@ -206,7 +208,7 @@ enum AgentTimeline {
         }
         var remaining = visible
         var result = Day()
-        result.absences = absences
+        result.absences = known
         // If old records overlap, assign connected-tool evidence to the
         // first stretch that displays it, so no row repeats another's time.
         for session in sessions.sorted(by: {

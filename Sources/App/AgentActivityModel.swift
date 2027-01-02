@@ -1064,11 +1064,11 @@ final class AgentActivityModel: ObservableObject {
 
     /// A turn that began after the last answer can be believed back to its
     /// own start. An older one missing from that answer was waiting for the
-    /// person, and only the time from now is known, as it is without a recent
-    /// answer, when the Mac may have slept in between.
+    /// person, and only the time from now is known, as it is after reads that
+    /// failed, when it may have waited, or the Mac slept, in between.
     private func firstSeenStart(of turn: T3AgentPresenceReader.ActiveTurn, at moment: Date) -> Date {
         guard let began = turn.startedAt, let last = t3LastReading, began > last,
-              (0...t3UnreadLimit).contains(moment.timeIntervalSince(last)) else { return moment }
+              (0...t3FreshnessWindow).contains(moment.timeIntervalSince(last)) else { return moment }
         return min(moment, began)
     }
 

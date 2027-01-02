@@ -124,7 +124,9 @@ extension SessionStore {
     /// "Agents worked for 3h 5m today, 1h 11m of it while you were away." Nil
     /// until they have worked a minute of an absence. Work at once counts once.
     static func agentsAwayLine(_ day: StoryDayProjection) -> String? {
-        var away: [DateInterval] = [], all = day.agentSessions.values.flatMap(\.agent)
+        var all = AgentLane.merged(day.agentSessions.values.flatMap(\.agent))
+        // A moment away too short to leave the session's card is still away.
+        var away = AgentLane.subtracting(AgentLane.subtracting(day.agentAbsences, from: all), from: all)
         var tools = Set(day.agentSessions.values.filter { !$0.agent.isEmpty }.flatMap(\.participants))
         for case .moment(.agent(let group)) in day.chronology {
             let work = group.lanes.flatMap(\.work)

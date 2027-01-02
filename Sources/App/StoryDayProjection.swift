@@ -18,6 +18,8 @@ struct StoryDayProjection: Identifiable {
     let integrityNote: String?
     let isCurrentDay: Bool
     var agentSessions: [UUID: AgentTimeline.Participation] = [:]
+    /// Time away inside those sessions.
+    var agentAbsences: [DateInterval] = []
     var agentTimelineGeneration = 0
     var gapAgentNotes: [DateInterval: String] = [:]
 
@@ -305,6 +307,7 @@ extension SessionStore {
             stretchDetails: stretchDetails,
             integrityNote: integrityNote, isCurrentDay: isCurrent,
             agentSessions: agents?.timeline.sessions ?? [:],
+            agentAbsences: agents?.timeline.absences ?? [],
             agentTimelineGeneration: agents?.generation ?? 0,
             gapAgentNotes: Self.gapAgentNotes(in: chronology, outside: outside))
         if !isCurrent, !runningTouchesDay, !overlayTouchesDay, !pendingAwayTouchesDay {

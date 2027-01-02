@@ -72,7 +72,7 @@ extension SessionStore {
             var sessions: [AgentTimeline.Session] = []
             // A lock or quiet too short to ask about was time away too.
             func awayDuring(_ pauses: [DateInterval]?) -> [DateInterval] {
-                (pauses ?? []).filter { $0.duration >= AgentPresence.window && $0.end > bounds.start && $0.start < bounds.end }
+                (pauses ?? []).filter { $0.duration > 0 && $0.end > bounds.start && $0.start < bounds.end }
                     .flatMap { timeAway(from: $0.start, to: $0.end) }
             }
             func append(id: UUID, start: Date, end: Date, worked: TimeInterval,

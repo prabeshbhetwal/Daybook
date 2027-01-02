@@ -96,6 +96,17 @@ enum AwayAgentWorkChecks: CheckSuite {
             model.applyT3Snapshot(.idle, at: clock.value)
         }
         SelfTest.expectClose(seconds(waited), 5, "a turn that was waiting is not given the wait", &problems)
+        let unseen = saved { model, clock in
+            model.applyT3Snapshot(.idle, at: clock.value)
+            failReads(model, clock, minutes: 20)
+            let new = T3AgentPresenceReader.ActiveTurn(id: "new", workspacePath: nil, driver: "codex",
+                                                       startedAt: clock.value.addingTimeInterval(-1_140))
+            model.applyT3Snapshot(.active([new]), at: clock.value)
+            clock.advance(5)
+            model.applyT3Snapshot(.active([new]), at: clock.value)
+            model.applyT3Snapshot(.idle, at: clock.value)
+        }
+        SelfTest.expectClose(seconds(unseen), 5, "nor is one first seen after an outage given the outage", &problems)
         let other = saved { model, clock in
             model.noteWorkOutsideSession(ping: nil, t3Working: false, recording: true, at: clock.value)
             model.applyT3Snapshot(.active([turn]), at: clock.value)
@@ -129,7 +140,7 @@ enum AwayAgentWorkChecks: CheckSuite {
         var problems: [String] = []
         let intervals = saved { model, clock in
             model.applyT3Snapshot(.idle, at: clock.value)
-            clock.advance(60)
+            clock.advance(25)
             // Began twenty seconds ago, since the last answer.
             let turn = T3AgentPresenceReader.ActiveTurn(id: "one", workspacePath: nil, driver: "claudeAgent",
                                                         startedAt: clock.value.addingTimeInterval(-20))
@@ -457,6 +468,11 @@ enum AwayAgentWorkChecks: CheckSuite {
             event(.lock, 10), event(.quit, 20), event(.daybookStarted, 40),
         ])
         expect(closed == [span(10, 20)], "a lock is not known to last past a quit, got \(closed)", &problems)
+        let reopened = SessionStore.timeAway(from: at(0), to: at(90), wentQuiet: false, events: [
+            event(.lock, 10), event(.updateRelaunch, 20), event(.daybookStarted, 21), event(.unlock, 60),
+        ])
+        expect(reopened == [span(10, 20), span(21, 60)], "a lock Daybook opened to counts from then, got \(reopened)",
+               &problems)
         let none = SessionStore.timeAway(from: at(0), to: at(90), wentQuiet: false, events: [])
         expect(none.isEmpty, "nothing says anybody left, got \(none)", &problems)
         return problems
@@ -468,6 +484,7 @@ enum AwayAgentWorkChecks: CheckSuite {
         MainActor.assumeIsolated {
             var problems: [String] = []
             defer { FixtureFactory.cleanUp() }
+            var line: String?
             func away(_ lock: Double, _ unlock: Double, pause: Bool = false) -> [DateInterval] {
                 let fixture = FixtureFactory.busyAgentTimeline()
                 let start = fixture.clock.value.addingTimeInterval(-(409 * 60 + 6))
@@ -483,6 +500,7 @@ enum AwayAgentWorkChecks: CheckSuite {
                 }
                 fixture.store.refresh()
                 let day = fixture.store.storyDayProjection(on: fixture.store.now())
+                line = SessionStore.agentsAwayLine(day)
                 return day.chronology.flatMap { item -> [DateInterval] in
                     if case .moment(.agent(let group)) = item { return group.awayWork }
                     return []
@@ -496,6 +514,9 @@ enum AwayAgentWorkChecks: CheckSuite {
             expect(night == [span(0, 12)], "a lock from the night before ends at its unlock, got \(night)", &problems)
             let inside = away(80, 110, pause: true)
             expect(inside == [span(85, 107)], "and so is work behind a lock inside a session, got \(inside)", &problems)
+            let short = away(90, 94, pause: true)
+            expect(short.isEmpty && line?.hasSuffix(" 4m of it while you were away.") == true,
+                   "a lock too short for a card still counts as away, got \(short), \(line ?? "no line")", &problems)
             return problems
         }
     }

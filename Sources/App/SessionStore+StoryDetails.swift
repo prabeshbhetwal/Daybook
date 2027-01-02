@@ -476,20 +476,24 @@ extension SessionStore {
 
     /// When nobody was at the Mac between two uses of it, by what it did. A
     /// locked Mac can wake by itself, so only an unlock ends a lock. Nothing is
-    /// known from when Daybook stops, and it says nothing of a lock it opens to.
+    /// known from when Daybook stops. One it opens to is known by its unlock.
     static func timeAway(from start: Date, to end: Date, wentQuiet: Bool, events: [MachineEvent]) -> [DateInterval] {
         var result: [DateInterval] = []
-        var since = wentQuiet ? start : nil, locked = false
+        var since = wentQuiet ? start : nil, opened: Date?, locked = false
         for event in events where event.at >= start.addingTimeInterval(-2) && event.at < end {
             switch event.kind {
             case .lock, .userSwitchedOut:
                 locked = true
+                opened = nil
                 since = since ?? max(start, event.at)
             case .systemSleep, .displaySleep:
                 since = since ?? max(start, event.at)
             case _ where MachineEvent.Kind.runEndings.contains(event.kind),
                  .daybookStarted, .unlock, .userSwitchedIn, .macStarted, .wake, .displayWake:
                 if event.kind == .wake || event.kind == .displayWake, locked { continue }
+                if event.kind == .unlock, let opened { since = opened }
+                if event.kind == .unlock { opened = nil }
+                if event.kind == .daybookStarted { opened = max(start, event.at) }
                 locked = false
                 if let began = since, event.at > began { result.append(DateInterval(start: began, end: event.at)) }
                 since = nil
@@ -497,7 +501,7 @@ extension SessionStore {
             }
         }
         if let since, end > since { result.append(DateInterval(start: since, end: end)) }
-        return result
+        return AgentLane.merged(result)
     }
 
     /// The rename a break's own row can undo: the last change made to the
