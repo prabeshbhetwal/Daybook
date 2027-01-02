@@ -102,6 +102,9 @@ extension SessionStore {
         // app-use recording off nothing else keeps it running, and such a
         // pause never resumed for input in the app already in front.
         if engine.state == .paused(reason: .idle) || engine.state == .paused(reason: .watching) { return true }
+        // The return from an absence that ended its session is the first input,
+        // which only a sample sees.
+        if engine.awaitsReturn { return true }
         // An app waiting for a person is delivered only by a sample.
         if pendingWakeActivation != nil { return true }
         // A configured finish line with focus today still needs a heartbeat so

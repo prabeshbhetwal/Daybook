@@ -13,6 +13,8 @@ enum LongAwayRestoreChecks {
         ("A pressed pause past the cap ends the session; a shorter one resumes it", manualPausePastCap),
         ("A second absence past the cap while asked ends the session where it began", awaitingSecondAbsence),
         ("A refused long-away end stays paused with its Retry, never silently running", refusedLongAwayEnd),
+        ("A quit before the return does not shorten an absence whose end could not be saved", refusedEndAcrossQuit),
+        ("A return while the long-away end could not be saved is where its question stops", refusedEndKeepsReturn),
         ("A break-app pause that turns into an absence past the cap ends where the pause began",
          distractionPausePastCap)
     ]
@@ -242,6 +244,7 @@ enum LongAwayRestoreChecks {
         for variant in ["quiet", "locked", "open"] {
             let f = Fixture(); defer { f.close() }
             guard f.asked() else { return problems + ["the lock did not raise the question"] }
+            let question = f.engine.pendingDecisionID
             f.time.addTimeInterval(300)
             let left = f.time
             switch variant {
@@ -256,10 +259,12 @@ enum LongAwayRestoreChecks {
                 f.time.addTimeInterval(cap)
             }
             let returned = f.time
+            // The sample that sees the return also asks about the second
+            // absence, so the first question is answered by its own name.
             // Seen by a sample or an unlock, the stretch has ended already and
             // its question is one to review; "open" is answered before either.
             let answered = variant == "open" ? f.engine.decide(.tookBreak, label: "dinner")
-                : f.engine.reviseAwayDecision(.tookBreak, label: "Dinner")
+                : f.engine.reviseAwayDecision(.tookBreak, label: "Dinner", expectedID: question)
             problems += f.spanning(DateInterval(start: left, end: returned)).map { "\(variant): " + $0 }
             if !answered || f.engine.awayDecisionError != nil {
                 problems.append("\(variant): the answer was refused: \(f.engine.awayDecisionError ?? "no error")")
@@ -367,11 +372,73 @@ enum LongAwayRestoreChecks {
             return ["a refused end changed the stretch: \(f.engine.state), \(f.engine.elapsed)s"]
         }
         f.journalFailure = nil
+        var asked: [AwayDecisionReceipt] = []
+        f.engine.onClosedAbsenceEnded = { asked.append($0) }
         guard f.engine.retryLongAwayTransition(result.request).outcome.applied, f.engine.state == .idle,
               let record = f.engine.archive.records.first(where: { $0.start == successor }),
               record.end == left, close(record.workSeconds, 600) else {
             return ["Retry did not end the stretch where it was left"]
         }
+        f.at(60, .idleObserved(seconds: 0))
+        guard asked.map(\.range) == [DateInterval(start: left, end: f.time)] else {
+            return ["the absence was not asked about once its end was saved, got \(asked.map(\.range))"]
+        }
         return []
+    }
+
+    private static func refusedEndAcrossQuit() -> [String] {
+        let f = Fixture(); defer { f.close() }
+        guard f.asked(workFirst: 600), f.engine.decide(.continueSession) else { return ["setup answer failed"] }
+        f.at(600, .idleObserved(seconds: 0))
+        let left = f.time
+        f.journalFailure = { "Terminal journal unavailable" }
+        func quiet(after seconds: TimeInterval) {
+            f.time.addTimeInterval(seconds)
+            f.engine.transition(on: .idleObserved(seconds: f.time.timeIntervalSince(left)))
+        }
+        quiet(after: 600)
+        quiet(after: cap)
+        guard f.engine.state == .paused(reason: .idle) || f.engine.state == .paused(reason: .away) else {
+            return ["the refused end did not stay paused, got \(f.engine.state)"]
+        }
+        f.relaunch(after: 600)
+        quiet(after: 60)
+        f.journalFailure = nil
+        var asked: [AwayDecisionReceipt] = []
+        f.engine.onClosedAbsenceEnded = { asked.append($0) }
+        f.at(1_800, .idleObserved(seconds: 0))
+        return asked.map(\.range) == [DateInterval(start: left, end: f.time)] && f.engine.state == .idle ? []
+            : ["expected one question from \(left) to \(f.time), got \(asked.map(\.range)), \(f.engine.state)"]
+    }
+
+    private static func refusedEndKeepsReturn() -> [String] {
+        var problems: [String] = []
+        for quits in [false, true] {
+            let f = Fixture(); defer { f.close() }
+            guard f.asked(workFirst: 600), f.engine.decide(.continueSession) else { return ["setup answer failed"] }
+            f.at(600, .awayBegan(trigger: .screenLock))
+            let left = f.time
+            f.journalFailure = { "Terminal journal unavailable" }
+            f.at(cap + 60, .awayEnded)
+            if !f.engine.awaitsReturn { problems.append("quits \(quits): nothing watches for the return") }
+            f.at(10, .idleObserved(seconds: 0))
+            let back = f.time
+            f.at(2_700, .idleObserved(seconds: 0))
+            guard f.engine.state == .paused(reason: .away) else {
+                return ["quits \(quits): the refused end did not stay paused, got \(f.engine.state)"]
+            }
+            if f.engine.awaitsReturn { problems.append("quits \(quits): the return was not seen") }
+            f.journalFailure = nil
+            if quits { f.relaunch(after: 60) }
+            var asked: [AwayDecisionReceipt] = []
+            f.engine.onClosedAbsenceEnded = { asked.append($0) }
+            f.at(60, .idleObserved(seconds: 0))
+            f.at(60, .idleObserved(seconds: 0))
+            if f.engine.state != .idle || asked.map(\.range) != [DateInterval(start: left, end: back)] {
+                problems.append("quits \(quits): expected one question up to the return \(back), "
+                    + "got \(asked.map(\.range)), \(f.engine.state)")
+            }
+        }
+        return problems
     }
 }

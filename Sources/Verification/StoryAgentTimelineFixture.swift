@@ -102,7 +102,7 @@ extension FixtureFactory {
         archive.append(SessionRecord(name: "Review the parser", workType: .deepWork,
                                      start: at(34), end: at(60), workSeconds: 26 * 60, agentSpans: [alongside]))
         usage.record(AppUsageSession(bundleID: "com.apple.dt.Xcode", appName: "Xcode",
-                                     start: at(34), end: at(60)))
+                                     start: at(34), end: at(60), endReason: .idle))
         let handoff = AgentSpan(start: at(22), end: at(34), since: at(22),
                                 app: "com.openai.codex", declared: true)
         archive.append(SessionRecord(name: "Run the regression suite", workType: .deepWork,

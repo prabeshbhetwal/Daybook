@@ -314,11 +314,12 @@ enum BackgroundAgentAndSplitChecks: CheckSuite {
             VALUES ('\(nestedTurnID)', 't-daybook', 'a1', 'running', '2026-12-31T08:05:02Z', NULL)
             """)
         let first = T3AgentPresenceReader.readActiveTurns(in: database, serverStartedAt: startedAt)
-        let expected = [
-            T3AgentPresenceReader.ActiveTurn(id: nestedTurnID, workspacePath: "/tmp/private-org/daybook"),
-            T3AgentPresenceReader.ActiveTurn(id: "pt1", workspacePath: "/tmp/private-org/daybook"),
-            T3AgentPresenceReader.ActiveTurn(id: "pt2", workspacePath: "/tmp/private-org/api-service"),
-        ]
+        func turn(_ id: String, _ project: String, _ start: String, driver: String? = nil) -> T3AgentPresenceReader.ActiveTurn {
+            .init(id: id, workspacePath: "/tmp/private-org/" + project, driver: driver,
+                  startedAt: AgentTimestampParser.parse("2026-12-31T\(start)Z"))
+        }
+        let expected = [turn(nestedTurnID, "daybook", "08:05:02"), turn("pt1", "daybook", "08:05:00"),
+                        turn("pt2", "api-service", "08:06:00")]
         expect(first == .active(expected),
                "expected both running projects and the nested turn without the waiting or stale turn, got \(first)", &problems)
         expect(T3AgentPresenceReader.readTurn(in: database, serverStartedAt: startedAt) == .working,
@@ -326,8 +327,19 @@ enum BackgroundAgentAndSplitChecks: CheckSuite {
 
         exec("UPDATE orchestration_v2_projection_provider_turns SET status = 'completed', completed_at = '2026-12-31T08:10:00Z' WHERE provider_turn_id IN ('pt2', '\(nestedTurnID)')")
         let second = T3AgentPresenceReader.readActiveTurns(in: database, serverStartedAt: startedAt)
-        expect(second == .active([T3AgentPresenceReader.ActiveTurn(id: "pt1", workspacePath: "/tmp/private-org/daybook")]),
+        expect(second == .active([turn("pt1", "daybook", "08:05:00")]),
                "completing api turn leaves only daybook active, got \(second)", &problems)
+
+        // Later versions say which tool runs the turn.
+        exec("""
+            CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT, driver TEXT);
+            INSERT INTO orchestration_v2_projection_provider_threads VALUES ('agent-1', 'claudeAgent');
+            ALTER TABLE orchestration_v2_projection_provider_turns ADD COLUMN provider_thread_id TEXT;
+            UPDATE orchestration_v2_projection_provider_turns SET provider_thread_id = 'agent-1' WHERE provider_turn_id = 'pt1';
+            """)
+        let named = T3AgentPresenceReader.readActiveTurns(in: database, serverStartedAt: startedAt)
+        expect(named == .active([turn("pt1", "daybook", "08:05:00", driver: "claudeAgent")]),
+               "the turn names the tool that runs it, got \(named)", &problems)
 
         exec("UPDATE orchestration_v2_projection_provider_turns SET status = 'completed', completed_at = '2026-12-31T08:15:00Z' WHERE provider_turn_id = 'pt1'")
         let third = T3AgentPresenceReader.readActiveTurns(in: database, serverStartedAt: startedAt)

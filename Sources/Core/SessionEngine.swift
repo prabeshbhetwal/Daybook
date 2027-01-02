@@ -15,6 +15,9 @@ final class SessionEngine {
     /// Raised when an already-pending away question needs attention again —
     /// returning from a second extended absence.
     var onAwayQuestionNeedsAttention: (() -> Void)?
+    /// The person is back from an absence that ended their session. The
+    /// question about it is on its day; this puts it in front of them.
+    var onClosedAbsenceEnded: ((AwayDecisionReceipt) -> Void)?
     /// "Is this app part of the running work?" — supplied by the store, which
     /// knows the thread's apps from the usage archive; the engine knows only
     /// the app in front. Consulted when the user comes back from an absence in
@@ -152,6 +155,10 @@ final class SessionEngine {
     var liveCorrectionGeneration = 0
     var transitionRevision: UInt64 = 0
     var lastLongAwayTransition: LongAwayTransitionResult?
+    /// The absence that ended the last session, while it goes on.
+    var closedAbsence: ClosedAbsence?
+    /// The same while the archive refuses to save that session's end.
+    var refusedAbsence: ClosedAbsence?
     var decisionHistoryRevision: Int { correctionGeneration }
     var fieldCorrections: [SessionStoreCorrectionState] {
         if decisionHistory.pendingAfterIsCommitted(in: archive), let pending = decisionHistory.document.pending {

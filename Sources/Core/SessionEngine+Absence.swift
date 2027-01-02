@@ -58,6 +58,7 @@ extension SessionEngine {
     @discardableResult
     func completeLongAway(intent: LongAwayCompletionIntent) -> LongAwayTransitionResult {
         let previousThread = activeThreadID
+        let left = pauseStartDate
         let request = LongAwayTransitionRequest(threadID: previousThread, sessionStart: sessionStartDate,
             state: state, name: sessionName, workType: activeWorkType, bundleID: currentAppBundleID,
             transitionRevision: transitionRevision, intent: intent)
@@ -70,7 +71,7 @@ extension SessionEngine {
                 beginFreshSession(keepingIdentity: true)
             }
         }
-        let result = LongAwayTransitionResult(request: request, outcome: outcome)
+        let result = LongAwayTransitionResult(request: request, outcome: outcome, leftAt: left)
         lastLongAwayTransition = result
         return result
     }
@@ -86,7 +87,8 @@ extension SessionEngine {
     /// instead carry on, and count it as work the next time it resumed.
     /// A question still waiting is not answered for the person and not dropped:
     /// it stays on its own day as a stretch to review, and new work can start.
-    /// The absence past the cap itself is never asked about.
+    /// The absence past the cap itself is asked about once the person is back
+    /// (`askAboutClosedAbsence`), when the app was open to see it.
     func endStretch(leftAt left: Date) {
         keepUnansweredQuestion()
         keepQueuedQuestions(shadowAwaySpans, until: min(left, now()))
@@ -113,6 +115,82 @@ extension SessionEngine {
         completeLongAway(intent: .endOnly)
     }
 
+    /// Remembers an absence that has just ended a session, to ask about on the
+    /// return. `before` is what the session was doing: one the person stopped
+    /// themselves, with Pause, Step Away or a break, already said why. A
+    /// refused save leaves the session in an away pause, so what it was doing
+    /// is kept for the attempt that succeeds.
+    func noteClosedAbsence(after before: SessionState) {
+        guard let result = lastLongAwayTransition, result.request.intent == .endOnly,
+              let left = result.leftAt else { return }
+        var absence = ClosedAbsence(left: left, name: result.request.name, workType: result.request.workType,
+                                    threadID: result.request.threadID, sessionStart: result.request.sessionStart)
+        let refused = refusedAbsence.flatMap { $0.isSame(as: absence) ? $0 : nil }
+        absence.lastSeen = refused?.lastSeen
+        absence.returned = refused?.returned
+        let unexplained: Bool
+        switch before {
+        case .running, .awaitingUserDecision, .paused(.idle), .paused(.systemSleep), .paused(.watching):
+            unexplained = true
+        case .idle, .paused:
+            unexplained = refused != nil
+        }
+        refusedAbsence = unexplained && !result.outcome.applied ? absence : nil
+        if result.outcome.applied { closedAbsence = unexplained ? absence : nil }
+    }
+
+    /// Keeps the first input after an absence whose session's end is still to
+    /// be saved, so the time from then on is not asked about.
+    func noteReturnToRefusedEnd(on event: SessionEvent) {
+        guard let absence = refusedAbsence, absence.returned == nil,
+              case .idleObserved(let seconds) = event else { return }
+        let lastInput = now().addingTimeInterval(-max(0, seconds))
+        // No input since Daybook was closed: the absence simply went on.
+        if let seen = absence.lastSeen, lastInput <= seen { refusedAbsence?.lastSeen = nil }
+        guard awayInterval == nil, seconds < FocusConstants.awayDebounce else { return }
+        if lastInput.timeIntervalSince(absence.left) >= 1 { refusedAbsence?.returned = lastInput }
+    }
+
+    /// Whether the person is still to be asked about the absence that ended
+    /// their last session, or is to be seen coming back from one whose end is
+    /// not saved yet. A long one will not be asked about at all.
+    var awaitsReturn: Bool {
+        if let refusedAbsence, refusedAbsence.returned == nil,
+           interval(from: refusedAbsence.left) < FocusConstants.defaultLongAwayCap { return true }
+        return closedAbsence.map { $0.returned != nil || interval(from: $0.left) < FocusConstants.defaultLongAwayCap } ?? false
+    }
+
+    /// Files the question about an absence that ended its session, at the
+    /// first input after it. Shorter than the away question's own threshold
+    /// there is nothing to ask, and one as long as a night explains itself.
+    /// Whatever has been recorded since keeps its time.
+    func askAboutClosedAbsence(on event: SessionEvent) -> AwayDecisionReceipt? {
+        guard var absence = closedAbsence, case .idleObserved(let seconds) = event else { return nil }
+        let lastInput = now().addingTimeInterval(-max(0, seconds))
+        // No input since Daybook was closed: the absence simply went on.
+        if let seen = absence.lastSeen, lastInput <= seen {
+            absence.lastSeen = nil
+            closedAbsence = absence
+        }
+        guard seconds < FocusConstants.awayDebounce, awayInterval == nil else { return nil }
+        closedAbsence = nil
+        let returned = absence.returned ?? lastInput
+        guard returned.timeIntervalSince(absence.left) < FocusConstants.defaultLongAwayCap else { return nil }
+        // Input while Daybook was closed: when they came back is not known, so
+        // only the part it saw is asked about.
+        var back = min(returned, absence.lastSeen ?? returned)
+        if state != .idle { back = min(back, sessionStartDate) }
+        if let next = archive.records.filter({ $0.end > absence.left && $0.start < back }).map(\.start).min() {
+            back = min(back, next)
+        }
+        guard back.timeIntervalSince(absence.left) >= breakThreshold else { return nil }
+        let receipt = AwayDecisionReceipt(id: UUID(), range: DateInterval(start: absence.left, end: back),
+            name: absence.name, workType: absence.workType, threadID: absence.threadID,
+            sessionStart: absence.sessionStart, decision: nil, insertedRecord: nil, creditedSeconds: 0)
+        lastAwayDecision = receipt
+        return receipt
+    }
+
     /// Files the pending question as an unanswered receipt, the same thing an
     /// undone answer leaves: the day's story and its review ask it from there.
     private func keepUnansweredQuestion() {
@@ -126,7 +204,7 @@ extension SessionEngine {
 
     /// Files the further absences a question sat through the same way, each long enough to be asked about: they
     /// waited behind it, and the stretch that would have asked them in turn is over. One that runs into the
-    /// absence from `left` is part of it, and that one is never asked about.
+    /// absence from `left` is part of it, and that one has its own question.
     func keepQueuedQuestions(_ spans: [DateInterval], until left: Date) {
         for span in AgentLane.merged(spans) {
             let began = max(span.start, sessionStartDate)
@@ -224,7 +302,9 @@ extension SessionEngine {
             lastLongAwayTransition = result
             return result
         }
+        let before = state
         let result = completeLongAway(intent: request.intent)
+        noteClosedAbsence(after: before)
         persist()
         onStateChanged?(state)
         return result

@@ -18,6 +18,8 @@ struct StoryDayProjection: Identifiable {
     let integrityNote: String?
     let isCurrentDay: Bool
     var agentSessions: [UUID: AgentTimeline.Participation] = [:]
+    /// Time away inside those sessions.
+    var agentAbsences: [DateInterval] = []
     var agentTimelineGeneration = 0
     var gapAgentNotes: [DateInterval: String] = [:]
 
@@ -89,6 +91,8 @@ struct StoryDayProjectionCacheKey: Hashable {
     let usageRevision: Int
     let overlayRevision: Int
     let decisionHistoryRevision: Int
+    /// A question filed on return from an absence writes no history.
+    var awayDecisionCount = 0
     let metadataRevision: Int
     /// What counts toward focus follows the category catalogue, which changes with no record written.
     let catalogueGeneration: UInt64
@@ -131,6 +135,7 @@ final class StoryAgentTimelineCache {
         let isPaused: Bool
         let isHandedOff: Bool
         let runningAgentStarts: [Date]
+        let absences: [DateInterval]
     }
 
     struct Entry {
@@ -207,6 +212,7 @@ extension SessionStore {
                 reaching: (dayBounds?.end ?? .distantFuture).addingTimeInterval(86_400)) ?? -1,
             overlayRevision: -1,
             decisionHistoryRevision: engine.decisionHistoryRevision,
+            awayDecisionCount: engine.awayDecisions.count,
             metadataRevision: revision.metadata,
             catalogueGeneration: revision.catalogue,
             machineEventCount: machineEventLog?.events.count ?? 0,
@@ -301,6 +307,7 @@ extension SessionStore {
             stretchDetails: stretchDetails,
             integrityNote: integrityNote, isCurrentDay: isCurrent,
             agentSessions: agents?.timeline.sessions ?? [:],
+            agentAbsences: agents?.timeline.absences ?? [],
             agentTimelineGeneration: agents?.generation ?? 0,
             gapAgentNotes: Self.gapAgentNotes(in: chronology, outside: outside))
         if !isCurrent, !runningTouchesDay, !overlayTouchesDay, !pendingAwayTouchesDay {

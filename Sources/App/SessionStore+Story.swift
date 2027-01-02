@@ -39,6 +39,12 @@ extension SessionStore {
         }
         let liveOutside = bounds.holds(moment)
             && (model?.hasOpenOutsideAgentWork == true || !working.isEmpty)
+        // An absence counted as work was the session's after all.
+        var absences = engine.awayDecisions.filter { $0.decision != .mergeTime }.map(\.range)
+        if let pending = engine.pendingAwayRange, pending.end > pending.start {
+            absences.append(DateInterval(start: pending.start, end: pending.end))
+        }
+        absences = absences.filter { $0.end > bounds.start && $0.start < bounds.end }
         let key = StoryAgentTimelineCache.Key(
             bounds: bounds, sessions: evidenceRevision.sessions,
             decisions: engine.decisionHistoryRevision,
@@ -47,10 +53,14 @@ extension SessionStore {
             minute: running != nil || liveOutside ? Int(floor(moment.timeIntervalSince1970 / 60)) : nil,
             runningID: running.map { $0.recordID ?? $0.threadID },
             isPaused: running != nil && isPaused, isHandedOff: running != nil && engine.isHandedOff,
-            runningAgentStarts: running?.agentSpans?.map(\.start) ?? [])
+            runningAgentStarts: running?.agentSpans?.map(\.start) ?? [], absences: absences)
         return agentTimelineCache.read(key) {
-            var activity = (model?.storyAgentIntervals(in: bounds).map(AgentTimeline.Activity.recorded) ?? [])
-                + outsideStarts
+            let recorded = model?.storyAgentIntervals(in: bounds) ?? []
+            // A run that came in with the day began on the one before it.
+            let earlier = recorded.contains { $0.start <= bounds.start.addingTimeInterval(1) }
+                ? model?.storyAgentIntervals(in: DateInterval(start: bounds.start.addingTimeInterval(-12 * 3_600),
+                                                              end: bounds.start)) ?? [] : []
+            var activity = recorded.map(AgentTimeline.Activity.recorded) + outsideStarts
             activity += working.map {
                 AgentTimeline.Activity(tool: .init(adapterID: $0.adapterID), kind: .working,
                                        start: $0.workingSince, end: nil, ongoing: true)
@@ -60,10 +70,16 @@ extension SessionStore {
                                        start: $0.waitingSince, end: nil, ongoing: true)
             }
             var sessions: [AgentTimeline.Session] = []
+            // A lock or quiet too short to ask about was time away too.
+            func awayDuring(_ pauses: [DateInterval]?) -> [DateInterval] {
+                (pauses ?? []).filter { $0.duration > 0 && $0.end > bounds.start && $0.start < bounds.end }
+                    .flatMap { timeAway(from: $0.start, to: $0.end) }
+            }
             func append(id: UUID, start: Date, end: Date, worked: TimeInterval,
                         pauses: [DateInterval]?, lane: [AgentSpan], live: Bool) {
                 let from = max(start, bounds.start), to = min(end, bounds.end)
                 guard to >= from, worked > 0 || live else { return }
+                absences += awayDuring(pauses)
                 let edges = worked > 0
                     ? SessionDigest.activeBounds(start: from, end: to, pausedSpans: pauses, trimTrailing: !live)
                     : (start: from, end: to)
@@ -98,7 +114,8 @@ extension SessionStore {
                        worked: running.workSeconds(in: window, now: moment), pauses: running.pausedSpans,
                        lane: running.agentSpans ?? [], live: true)
             }
-            return AgentTimeline.day(in: bounds, sessions: sessions, activity: activity)
+            return AgentTimeline.day(in: bounds, sessions: sessions, activity: activity,
+                                     earlier: earlier.map(AgentTimeline.Activity.recorded), absences: absences)
         }
     }
 

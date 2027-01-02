@@ -1252,6 +1252,19 @@ enum AgentAdapterRegistry {
             limitationsNote: "Requires explicit opt-in; never polls external accounts, never opens a listening TCP port and drops any sensitive fields at the boundary.")
     ]
 
+    /// The tool behind a T3 Code turn, from T3's name for the driver it runs.
+    /// Work from a driver Daybook doesn't know stays under T3 Code.
+    static func adapterID(forT3Driver driver: String?) -> String {
+        switch driver {
+        case "codex": return "codex-cli"
+        case "claudeAgent": return "claude-code"
+        case "antigravity": return "antigravity"
+        case "cursor": return "cursor"
+        case "opencode": return "opencode"
+        default: return t3CodeID
+        }
+    }
+
     static func descriptor(for id: String) -> AgentAdapterDescriptor? {
         descriptors.first { $0.id == id }
     }

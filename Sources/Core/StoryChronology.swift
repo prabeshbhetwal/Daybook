@@ -18,6 +18,16 @@ enum StoryGapReason: Equatable {
     case recordingStopped
     case machine(MachineEvent.Kind)
 
+    /// Evidence that nobody was at the Mac. A hole without it can be time
+    /// Daybook was not recording, with the person right there.
+    var saysNobodyHere: Bool {
+        switch self {
+        case .idle, .locked: return true
+        case .machine(let kind): return [.systemSleep, .userSwitchedOut, .lock, .displaySleep].contains(kind)
+        case .unknown, .recordingStopped: return false
+        }
+    }
+
     /// What the row says. "Not recorded" answered what; the reader asks why.
     var title: String {
         switch self {
