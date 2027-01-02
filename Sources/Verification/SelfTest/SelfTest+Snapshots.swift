@@ -71,7 +71,7 @@ extension SelfTest {
                 .finishLineRibbon, .finishLineQuiet, .finishLineMoment, .finishLineReview, .finishLineMorning,
                 .focusParking, .focusParked, .focusParkedMultiple,
                 .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon, .beforeMeetingSettingsDenied,
-                .beforeMeetingSettingsCalendars
+                .beforeMeetingSettingsCalendars, .beforeMeetingPomodoro
             ]
 
             expect(SnapshotScenario.allCases == required,

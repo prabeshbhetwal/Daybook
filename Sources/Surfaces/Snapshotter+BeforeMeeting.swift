@@ -90,6 +90,22 @@ extension Snapshotter {
             base.refresh()
             return base
 
+        case .beforeMeetingPomodoro:
+            let meetingStart = now.addingTimeInterval(60 * 60)
+            let reader = SnapshotCalendarReader(
+                status: .fullAccess,
+                calendars: [workCalendar],
+                events: [CalendarEvent(title: "Design review", start: meetingStart,
+                                       end: meetingStart.addingTimeInterval(1_800), calendarID: workCalendar.id)]
+            )
+            base.engine.store.useCalendar = true
+            base.engine.store.pomodoroPreset = .classic
+            let access = CalendarAccess(reader: reader, isEnabled: { true }, now: { now },
+                                        workQueue: { $0() }, deliver: { $0() })
+            base.attach(calendar: access)
+            base.refresh()
+            return base
+
         default:
             return base
         }

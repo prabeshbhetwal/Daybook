@@ -29,7 +29,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     case finishLineRibbon, finishLineQuiet, finishLineMoment, finishLineReview, finishLineMorning
     case focusParking, focusParked, focusParkedMultiple
     case beforeMeetingSuggestion, beforeMeetingFreeTimeOnly, beforeMeetingRunningSoon, beforeMeetingSettingsDenied
-    case beforeMeetingSettingsCalendars
+    case beforeMeetingSettingsCalendars, beforeMeetingPomodoro
 
     var id: String { rawValue }
 
@@ -62,6 +62,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .beforeMeetingRunningSoon: return "Before meeting — quiet line during a session"
         case .beforeMeetingSettingsDenied: return "Settings — Calendar access blocked"
         case .beforeMeetingSettingsCalendars: return "Settings — Calendars with the same name"
+        case .beforeMeetingPomodoro: return "Before meeting — Pomodoro rounds that fit"
         case .syncAndSharing: return "Settings — Sync and Sharing"
         case .storyArrangeCards: return "Story — arranging cards"
         case .storyArrangeHeld: return "Story — a card held while arranging"
@@ -193,7 +194,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .focusFirstRun, .focusRunning, .focusPaused, .focusAwaitingDecision, .focusSaveFailure,
              .focusAutomatic, .focusOnBreak, .focusParking, .focusParked, .focusParkedMultiple,
              .focusAgentLane, .focusWaitingAgents, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic,
-             .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon:
+             .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon, .beforeMeetingPomodoro:
             return [.minimum, .comfortable, .popover]
         case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
              .dailyReviewNarrow, .finishLineMoment:
@@ -214,7 +215,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .focusFirstRun, .focusRunning, .focusPaused, .focusAwaitingDecision, .focusSaveFailure,
              .focusAutomatic, .focusOnBreak, .focusParking, .focusParked, .focusParkedMultiple,
              .focusAgentLane, .focusWaitingAgents, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic,
-             .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon:
+             .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon, .beforeMeetingPomodoro:
             return .focus
         case .todayHistory, .todayHistoryExpanded:
             return .today
@@ -589,7 +590,7 @@ enum Snapshotter {
              .storyBriefing, .storyDayMidday, .storyDayEvening, .workPatternsEmpty,
              .finishLineRibbon, .finishLineQuiet, .finishLineReview, .finishLineMorning:
             return workspaceStore(for: scenario)
-        case .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon:
+        case .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon, .beforeMeetingPomodoro:
             return beforeMeetingStore(for: scenario)
         case .beforeMeetingSettingsDenied, .beforeMeetingSettingsCalendars:
             return FixtureFactory.store(for: .running)

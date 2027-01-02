@@ -76,6 +76,30 @@ extension SessionStore {
         engine.store.pomodoroConfig
     }
 
+    /// How many whole Pomodoro rounds fit before the next meeting using the
+    /// currently chosen work and break lengths, or nil when no next meeting is
+    /// in sight.
+    var pomodoroRoundsBeforeNextMeeting: Int? {
+        let config = currentPomodoroConfig
+        return CalendarPlan.roundsThatFit(
+            before: calendarGlance?.next,
+            from: now(),
+            work: config.workLength,
+            rest: config.shortBreakLength
+        )
+    }
+
+    /// Quiet line naming how many rounds fit before the next meeting, or nil
+    /// when there is no next meeting.
+    var pomodoroBeforeMeetingLine: String? {
+        guard let rounds = pomodoroRoundsBeforeNextMeeting else { return nil }
+        switch rounds {
+        case ...0: return "No full round fits before your next meeting"
+        case 1: return "1 round fits before your next meeting"
+        default: return "\(rounds) rounds fit before your next meeting"
+        }
+    }
+
     /// Human-readable status line for the popover & chrome controls.
     var pomodoroStatusText: String? {
         guard let pomo = activePomodoro else { return nil }
