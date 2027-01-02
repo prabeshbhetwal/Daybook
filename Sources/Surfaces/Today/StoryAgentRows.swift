@@ -196,6 +196,11 @@ struct StoryAgentGroupCard: View {
     private var listsRuns: Bool { group.isCompletedCoding && group.ranges.count > 1 }
 
     private var caption: String? {
+        guard group.whileAway else { return detail }
+        return [names, detail].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var detail: String? {
         if group.duration == nil { return "Started \(Tokens.timeOfDayOnly(group.start))" }
         if group.runs.allSatisfy({ $0.kind.isWait }) { return "Waiting for you" }
         if listsRuns { return "\(group.ranges.count) runs outside a session" }
@@ -203,13 +208,21 @@ struct StoryAgentGroupCard: View {
         return showsTimes ? nil : Tokens.timeRange(group.start, group.end)
     }
 
-    private var title: String {
+    private var title: String { group.whileAway ? "Agent session" : names }
+
+    private var names: String {
         group.tools.count > 3 ? "\(group.tools.count) agents" : group.tools.map(\.name).joined(separator: ", ")
     }
 
     private var spoken: String {
         let length = group.duration.map(Tokens.spent)
-        let summary = [group.tools.map(\.name).joined(separator: ", "), group.storyPurpose?.displayName, length, caption]
+        // Part of it can be from before the person left, or after they were back.
+        let away = group.awayWork.reduce(0) { $0 + $1.duration }
+        let isAllAway = (group.duration ?? 0) - away < 60
+        let session = isAllAway ? "Agent session while you were away"
+            : "Agent session, \(Tokens.spent(away)) of it while you were away"
+        let summary = [group.whileAway ? session : nil,
+                       group.tools.map(\.name).joined(separator: ", "), group.storyPurpose?.displayName, length, detail]
             .compactMap { $0 }.joined(separator: ", ")
         let marks = group.runs.filter { $0.kind.isWait || $0.ranges.isEmpty || $0.ongoing }.map(\.storySpoken)
         return ([summary] + marks).joined(separator: ". ")
@@ -244,11 +257,16 @@ struct StoryAgentStrip: View {
         detail.tools.filter { $0.kind.isWait || $0.duration == nil || $0.ongoing }
     }
 
-    private func agentLabel(for range: DateInterval) -> String {
-        let names = detail.tools.filter { tool in
-            !tool.kind.isWait && tool.ranges.contains { $0.start <= range.start && range.end <= $0.end }
-        }.map(\.tool.name)
-        return names.isEmpty ? "Agent" : Set(names).sorted().joined(separator: ", ")
+    func agentLabel(for range: DateInterval) -> String {
+        let tools = AgentTimeline.orderedTools(detail.tools.filter { tool in
+            !tool.kind.isWait && tool.ranges.contains { $0.start < range.end && range.start < $0.end }
+        }.map(\.tool))
+        guard !tools.isEmpty else { return "Agent" }
+        return tools.map { tool in
+            guard range.start <= detail.bounds.start, let since = detail.startedBefore[tool],
+                  detail.tools.contains(where: { $0.tool == tool && $0.start <= range.start }) else { return tool.name }
+            return "\(tool.name), at work since \(Tokens.timeOfDayOnly(since))"
+        }.joined(separator: tools.count > 1 && !detail.startedBefore.isEmpty ? "; " : ", ")
     }
 
     private var spoken: String {

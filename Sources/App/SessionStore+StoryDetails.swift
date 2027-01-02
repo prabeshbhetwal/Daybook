@@ -42,7 +42,7 @@ extension AgentTimeline.Group {
     /// The CLI identifies its work directly. Its terminal host and the
     /// separate Claude desktop app keep their own app categories.
     var storyPurpose: AppPurpose? {
-        lanes.count == 1 && lanes.first?.tool.adapterID == "claude-code" ? .coding : nil
+        !whileAway && lanes.count == 1 && lanes.first?.tool.adapterID == "claude-code" ? .coding : nil
     }
 
     var isCompletedCoding: Bool {
@@ -58,7 +58,8 @@ extension Array where Element == StoryTimelineItem {
         var pending: [AgentTimeline.Group] = []
         func flush() {
             guard let first = pending.first else { return }
-            let group = pending.count == 1 ? first : AgentTimeline.Group(runs: pending.reversed().flatMap(\.runs))
+            var group = pending.count == 1 ? first : AgentTimeline.Group(runs: pending.reversed().flatMap(\.runs))
+            group.awayWork = AgentLane.merged(pending.flatMap(\.awayWork))
             result.append(.moment(.agent(group)))
             pending.removeAll(keepingCapacity: true)
         }
@@ -283,9 +284,10 @@ extension SessionStore {
             let start = max(day.start, range.start), end = min(day.end, range.end)
             return end > start ? DateInterval(start: start, end: end) : nil
         }
-        var moments = storyMoments(on: selectedDate, calendar: calendar,
-                                  agentRuns: (agents ?? storyAgents(in: day).timeline).outside)
+        let agents = agents ?? storyAgents(in: day).timeline
+        var moments = storyMoments(on: selectedDate, calendar: calendar, agentRuns: agents.outside)
         keepStoryHoles(of: moments, on: day.start)
+        moments = gatheringAgentWork(in: moments, of: day, during: agents.absences, calendar: calendar, clipped: clipped)
         var notices: [StoryTimelineItem] = []
         for receipt in engine.awayDecisions {
             // A saved meeting shows as its own session, with the time around it as it was.
@@ -408,6 +410,102 @@ extension SessionStore {
             if lhs.isLive != rhs.isLive { return lhs.isLive }
             return lhs.start == rhs.start ? lhs.id < rhs.id : lhs.start > rhs.start
         }.groupingCodingRuns()
+    }
+
+    /// One Agent session for everything agents did across one absence. Judged
+    /// before an answer cuts the gap, so answering does not regroup the day.
+    private func gatheringAgentWork(in moments: [StoryMoment], of day: DateInterval,
+                                    during pauses: [DateInterval], calendar: Calendar,
+                                    clipped: (DateInterval) -> DateInterval?) -> [StoryMoment] {
+        var groups: [AgentTimeline.Group] = [], absences = pauses, others: [StoryMoment] = []
+        for moment in moments {
+            if case .agent(let group) = moment { groups.append(group); continue }
+            if case .unrecorded(let gap, let reason) = moment, reason.saysNobodyHere {
+                absences += timeAway(from: gap.start, to: gap.end, locked: reason == .locked)
+            }
+            others.append(moment)
+        }
+        guard !groups.isEmpty else { return moments }
+        absences += openAbsences(around: others, in: day, calendar: calendar)
+        absences += engine.awayDecisions.compactMap { clipped($0.range) }
+        if let range = engine.pendingAwayRange ?? pendingAwayRange,
+           let pending = clipped(DateInterval(start: range.start, end: max(range.start, range.end))) {
+            absences.append(pending)
+        }
+        let gathered = AgentTimeline.gathering(groups, whileAway: AgentLane.merged(absences))
+        return others + gathered.map(StoryMoment.agent)
+    }
+
+    /// The absences a day's gaps leave out, which need the Mac in use on both
+    /// sides: a night, before and after midnight, and one that goes on now.
+    private func openAbsences(around moments: [StoryMoment], in day: DateInterval, calendar: Calendar) -> [DateInterval] {
+        let used = moments.filter {
+            switch $0 {
+            case .entry, .appUse, .leisure: return true
+            case .unrecorded, .machine, .agent: return false
+            }
+        }
+        let close = min(day.end, now())
+        guard close > day.start else { return [] }
+        var result: [DateInterval] = []
+        let first = min(close, used.map(\.start).min() ?? close)
+        if first > day.start, let before = calendar.date(byAdding: .day, value: -1, to: day.start) {
+            // With no app use from the day before, what the Mac did then says.
+            let lastUse = effectiveUsageSnapshot?.sessions(touching: before).map(\.end).max() ?? before
+            if lastUse <= day.start {
+                result += timeAway(from: lastUse, to: first).filter { $0.end > day.start }
+                    .map { DateInterval(start: max(day.start, $0.start), end: $0.end) }
+            }
+        }
+        if let last = used.map(\.end).max(), last < close {
+            result += timeAway(from: last, to: close)
+        }
+        return result
+    }
+
+    /// Away from `start`, when the Mac was `locked` or the app in use then
+    /// ended for want of input, and from each lock or sleep, always until the
+    /// Mac says the person is back. Record app use can be off meanwhile.
+    func timeAway(from start: Date, to end: Date, locked: Bool = false) -> [DateInterval] {
+        let wentQuiet = locked || effectiveUsageSnapshot?.sessions(touching: start.addingTimeInterval(-1)).contains {
+            $0.endReason == .idle && abs($0.end.timeIntervalSince(start)) < 1
+        } == true
+        // A day further, for the unlock that tells of a lock Daybook opened to.
+        let events = machineEventLog?.events(in: DateInterval(start: start.addingTimeInterval(-2),
+                                                              end: end.addingTimeInterval(86_400))) ?? []
+        return Self.timeAway(from: start, to: end, wentQuiet: wentQuiet, events: events)
+    }
+
+    /// When nobody was at the Mac between two uses of it, by what it did. A
+    /// locked Mac can wake by itself, so only an unlock ends a lock. Nothing is
+    /// known from when Daybook stops. One it opens to is known by its unlock.
+    static func timeAway(from start: Date, to end: Date, wentQuiet: Bool, events: [MachineEvent]) -> [DateInterval] {
+        var result: [DateInterval] = []
+        var since = wentQuiet ? start : nil, opened: Date?, locked = false
+        for event in events where event.at >= start.addingTimeInterval(-2) && event.at < end {
+            switch event.kind {
+            case .lock, .userSwitchedOut:
+                locked = true
+                opened = nil
+                since = since ?? max(start, event.at)
+            case .systemSleep, .displaySleep:
+                since = since ?? max(start, event.at)
+            case _ where MachineEvent.Kind.runEndings.contains(event.kind),
+                 .daybookStarted, .unlock, .userSwitchedIn, .macStarted, .wake, .displayWake:
+                if event.kind == .wake || event.kind == .displayWake, locked { continue }
+                if event.kind == .unlock, let opened { since = opened }
+                if event.kind == .unlock { opened = nil }
+                if event.kind == .daybookStarted { opened = max(start, event.at) }
+                locked = false
+                if let began = since, event.at > began { result.append(DateInterval(start: began, end: event.at)) }
+                since = nil
+            default: continue
+            }
+        }
+        let telling = MachineEvent.Kind.runEndings.union([.lock, .userSwitchedOut, .unlock, .userSwitchedIn, .daybookStarted])
+        if let opened, events.first(where: { $0.at >= end && telling.contains($0.kind) })?.kind == .unlock { since = opened }
+        if let since, end > since { result.append(DateInterval(start: since, end: end)) }
+        return AgentLane.merged(result)
     }
 
     /// The rename a break's own row can undo: the last change made to the

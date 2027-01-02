@@ -57,6 +57,12 @@ extension SessionStore {
                                  })
     }
 
+    /// For an absence that ended its session, asked about on the return.
+    func answerContext(for receipt: AwayDecisionReceipt) -> AwayAnswerContext {
+        AwayAnswerContext(note: "Not counted. \(receipt.workType.sessionTitle(named: receipt.name)) ended when you left.",
+                          sessionEnded: true, meeting: calendarMeeting(during: receipt.range))
+    }
+
     private func continuationNote(keepsTask: Bool) -> String? {
         guard state != .idle else { return nil }
         if !keepsTask {

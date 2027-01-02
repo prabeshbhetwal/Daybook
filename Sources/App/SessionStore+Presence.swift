@@ -506,7 +506,7 @@ extension SessionStore {
             // The engine's snapshot has the same problem: `savedAt` is the
             // last app switch, and a relaunch reads everything since it as
             // an absence. A heartbeat bounds that to a minute too.
-            if engine.state != .idle { engine.persist() }
+            if engine.state != .idle || engine.awaitsReturn { engine.persist() }
             heartbeatPomodoro()
             writeActivitySnapshots()
         }

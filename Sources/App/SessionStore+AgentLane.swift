@@ -98,7 +98,7 @@ extension SessionStore {
         agentHosts = agentHosts.filter { live.contains($0.key) }
         guard let front = engine.currentAppBundleID,
               AgentPresence.isWorkApp(front, overrides: engine.store.purposeOverrides) else { return }
-        for item in model.workingItems where item.adapterID != AgentAdapterRegistry.t3CodeID
+        for item in model.workingItems where item.sessionKey.adapterID != AgentAdapterRegistry.t3CodeID
             && agentHosts[item.sessionKey] == nil {
             agentHosts[item.sessionKey] = front
         }

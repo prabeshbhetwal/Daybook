@@ -25,6 +25,9 @@ final class AwayPrompter {
     private var presentedID: UUID? { memory.presentedID }
     private var presentedTier: AwayPromptTier?
     private var isPreview = false
+    /// The question on screen is about an absence that ended its session. It
+    /// waits on its day, so the store publishes nothing pending for it.
+    private var filedID: UUID?
 
     init(store: SessionStore, fullPromptAfter: @escaping () -> TimeInterval?,
          playHaptic: @escaping (HapticMoment) -> Void = { _ in }) {
@@ -48,7 +51,7 @@ final class AwayPrompter {
                     } else {
                         self.refreshVisiblePrompt()
                     }
-                } else {
+                } else if !self.holdsFiledQuestion {
                     self.memory.cleared()
                     self.dismiss()
                 }
@@ -71,7 +74,35 @@ final class AwayPrompter {
         playHaptic(.awayQuestion)
     }
 
+    /// Asks about an absence that had already ended its session. Later, or
+    /// no answer, leaves it in the day's story and its review.
+    func presentFiled(_ receipt: AwayDecisionReceipt) {
+        guard store.pendingAway == nil,
+              store.engine.awayDecision(id: receipt.id)?.isResolved == false else { return }
+        show(receipt.id, away: receipt.range.duration, range: (receipt.range.start, receipt.range.end),
+             context: store.answerContext(for: receipt), error: nil, takesFocus: false)
+        filedID = receipt.id
+        playHaptic(.awayQuestion)
+    }
+
+    /// Whether the card still has something to do for its filed question. An
+    /// answer can be in the history with its journal still to finish, and its
+    /// Retry is on this card.
+    private var holdsFiledQuestion: Bool {
+        guard let filedID else { return false }
+        return store.engine.awayDecision(id: filedID)?.isResolved == false || ownsRetry(filedID)
+    }
+
+    /// Another change can have failed since, and its retry is not this answer.
+    private func ownsRetry(_ id: UUID) -> Bool {
+        guard store.correctionError != nil,
+              case .awayDecision(_, _, _, let owner, _)? = store.correctionRetry else { return false }
+        return owner == id
+    }
+
     private func refreshVisiblePrompt() {
+        // Answered from the story while the card was up.
+        if filedID != nil, !holdsFiledQuestion { return dismiss() }
         guard !isPreview, presentedTier != nil, store.pendingAway != nil else { return }
         let context = store.awayAnswerContext
         let error = store.pendingAwaySaveError
@@ -85,9 +116,13 @@ final class AwayPrompter {
     /// `takesFocus` when the person asked for the question; the full prompt
     /// always takes the keyboard, the quick one only then.
     private func present(away: TimeInterval, takesFocus: Bool = false) {
-        let range = store.pendingAwayRange
-        let context = store.awayAnswerContext
-        let id = store.engine.pendingDecisionID
+        show(store.engine.pendingDecisionID, away: away, range: store.pendingAwayRange,
+             context: store.awayAnswerContext, error: store.pendingAwaySaveError, takesFocus: takesFocus)
+    }
+
+    private func show(_ id: UUID?, away: TimeInterval, range: (start: Date, end: Date)?,
+                      context: AwayAnswerContext, error: String?, takesFocus: Bool) {
+        filedID = nil
         let tier = memory.tier(for: id, away: away, fullPromptAfter: fullPromptAfter(), asked: takesFocus)
         isPreview = false
         memory.presented(id)
@@ -100,7 +135,7 @@ final class AwayPrompter {
             quick.dismiss()
             full.show(away: away, range: range, context: context)
         }
-        if let error = store.pendingAwaySaveError {
+        if let error {
             switch tier {
             case .quick: quick.showError(error)
             case .full: full.showError(error)
@@ -127,6 +162,14 @@ final class AwayPrompter {
     }
 
     private func retry() {
+        if let filedID {
+            guard ownsRetry(filedID) else {
+                showError("Choose an answer again. The previous retry no longer belongs to this question.")
+                return
+            }
+            _ = finish(store.retryLastCorrection())
+            return
+        }
         guard let presentedID, presentedID == store.engine.pendingDecisionID else { return }
         guard store.pendingAwaySaveError != nil else {
             showError("Choose an answer again. The previous retry no longer belongs to this question.")
@@ -174,6 +217,7 @@ final class AwayPrompter {
         memory.dismissed()
         presentedTier = nil
         isPreview = false
+        filedID = nil
     }
 
     /// `--preview-away quick|full`: shows the prompt with sample figures so its

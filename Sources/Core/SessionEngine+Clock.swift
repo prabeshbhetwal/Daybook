@@ -15,6 +15,12 @@ extension SessionEngine {
             activeBreak = ActiveBreak(id: brk.id, start: moved(brk.start), plannedEnd: moved(brk.plannedEnd),
                                       label: brk.label, threadID: brk.threadID, overNoticed: brk.overNoticed)
         }
+        // The record it follows keeps the old clock's times, so its length is
+        // no longer known.
+        if abs(delta) >= 60 {
+            closedAbsence = nil
+            refusedAbsence = nil
+        }
         guard state != .idle else {
             persist()
             return

@@ -187,7 +187,7 @@ struct AwayAnswerGrid: View {
                 .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: Tokens.Space.s) {
                     button(Self.answers[2])
-                    button(Self.answers[3])
+                    if !context.sessionEnded { button(Self.answers[3]) }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }

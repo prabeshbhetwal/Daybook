@@ -24,8 +24,16 @@ extension SessionEngine {
         case .paused: emits = transitionFromPaused(on: event)
         case .awaitingUserDecision: emits = transitionFromAwaitingDecision(on: event)
         }
-        guard let emits else { return }
-        forceEmit = emits
+        let closedBefore = closedAbsence, refusedBefore = refusedAbsence
+        noteClosedAbsence(after: previous)
+        noteReturnToRefusedEnd(on: event)
+        guard let emits else {
+            if closedAbsence != closedBefore || refusedAbsence != refusedBefore { persist() }
+            return
+        }
+        let closedAbsenceQuestion = askAboutClosedAbsence(on: event)
+        // A relaunch must not ask again, or forget to.
+        forceEmit = emits || closedAbsence != closedBefore || refusedAbsence != refusedBefore
         // Anything that stops the clock, or takes the person from the Mac
         // (a lock, a real machine sleep), ends a hand-off where it happened.
         // Display dimming alone leaves a declared cloud hand-off running.
@@ -57,6 +65,7 @@ extension SessionEngine {
            state != previous || pendingDecisionID != previousDecisionID {
             onNeedsDecision?(away, app)
         }
+        if let closedAbsenceQuestion { onClosedAbsenceEnded?(closedAbsenceQuestion) }
     }
 
     /// §3.1 rows for `.idle`.
