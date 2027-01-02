@@ -13,6 +13,7 @@ enum LongAwayRestoreChecks {
         ("A pressed pause past the cap ends the session; a shorter one resumes it", manualPausePastCap),
         ("A second absence past the cap while asked ends the session where it began", awaitingSecondAbsence),
         ("A refused long-away end stays paused with its Retry, never silently running", refusedLongAwayEnd),
+        ("A quit before the return does not shorten an absence whose end could not be saved", refusedEndAcrossQuit),
         ("A return while the long-away end could not be saved is where its question stops", refusedEndKeepsReturn),
         ("A break-app pause that turns into an absence past the cap ends where the pause began",
          distractionPausePastCap)
@@ -383,6 +384,31 @@ enum LongAwayRestoreChecks {
             return ["the absence was not asked about once its end was saved, got \(asked.map(\.range))"]
         }
         return []
+    }
+
+    private static func refusedEndAcrossQuit() -> [String] {
+        let f = Fixture(); defer { f.close() }
+        guard f.asked(workFirst: 600), f.engine.decide(.continueSession) else { return ["setup answer failed"] }
+        f.at(600, .idleObserved(seconds: 0))
+        let left = f.time
+        f.journalFailure = { "Terminal journal unavailable" }
+        func quiet(after seconds: TimeInterval) {
+            f.time.addTimeInterval(seconds)
+            f.engine.transition(on: .idleObserved(seconds: f.time.timeIntervalSince(left)))
+        }
+        quiet(after: 600)
+        quiet(after: cap)
+        guard f.engine.state == .paused(reason: .idle) || f.engine.state == .paused(reason: .away) else {
+            return ["the refused end did not stay paused, got \(f.engine.state)"]
+        }
+        f.relaunch(after: 600)
+        quiet(after: 60)
+        f.journalFailure = nil
+        var asked: [AwayDecisionReceipt] = []
+        f.engine.onClosedAbsenceEnded = { asked.append($0) }
+        f.at(1_800, .idleObserved(seconds: 0))
+        return asked.map(\.range) == [DateInterval(start: left, end: f.time)] && f.engine.state == .idle ? []
+            : ["expected one question from \(left) to \(f.time), got \(asked.map(\.range)), \(f.engine.state)"]
     }
 
     private static func refusedEndKeepsReturn() -> [String] {

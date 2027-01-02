@@ -338,6 +338,19 @@ enum AwayAgentWorkChecks: CheckSuite {
                "time recorded since is not counted twice, got \(later.archive.records.map(\.name))", &problems)
         expect(later.reviseAwayDecision(.continueSession, expectedID: question.id),
                "the absence can still be left uncounted", &problems)
+        // The stretch itself, replaced by a version that went on into the absence.
+        let fourth = TestClock(base)
+        let (replaced, questions) = working(fourth)
+        goQuiet(replaced, fourth, for: 2 * 3_600)
+        replaced.transition(on: .idleObserved(seconds: 0))
+        guard let about = questions.receipts.first else { return problems + ["the fourth absence was not asked about"] }
+        let longer = SessionRecord(name: about.name, workType: .deepWork, start: about.sessionStart,
+                                   end: about.range.start.addingTimeInterval(1_200),
+                                   workSeconds: about.range.start.timeIntervalSince(about.sessionStart) + 1_200,
+                                   threadID: about.threadID)
+        expect(replaced.archive.append(longer) == nil, "the fixture could not log a longer stretch", &problems)
+        expect(!replaced.reviseAwayDecision(.mergeTime, expectedID: about.id),
+               "the stretch's own later work is not counted twice", &problems)
         // Ten exact minutes, and fifteen somewhere inside twenty.
         for (length, worked) in [(600.0, 600.0), (1_200, 900)] {
             let third = TestClock(base)

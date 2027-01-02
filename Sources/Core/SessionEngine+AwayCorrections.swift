@@ -174,10 +174,9 @@ extension SessionEngine {
     }
 
     /// Whether other work or rest was recorded inside `record` since its
-    /// question was filed. The stretch the absence belongs to ends at it or
-    /// surrounds it, and does not count as other. Another stretch of the same
-    /// session does; one that cannot say where its pauses were, by the work
-    /// that cannot all have been outside.
+    /// question was filed. The stretch the absence belongs to ends at it, or
+    /// was paused through it. One of the same session that cannot say where its
+    /// pauses were counts by the work that cannot all have been outside.
     private func isRecordedElsewhere(_ record: SessionRecord, besides receipt: AwayDecisionReceipt) -> Bool {
         let wanted = [DateInterval(start: record.start, end: max(record.start, record.end))]
         func overlaps(_ start: Date, _ end: Date, without pauses: [DateInterval]) -> Bool {
@@ -186,13 +185,11 @@ extension SessionEngine {
             let free = AgentLane.subtracting(worked, from: wanted).reduce(0) { $0 + $1.duration }
             return wanted[0].duration - free >= 1
         }
-        func isItsOwn(_ thread: UUID, _ start: Date) -> Bool {
-            thread == receipt.threadID && start == receipt.sessionStart
-        }
-        if state != .idle, !isItsOwn(activeThreadID, sessionStartDate),
+        let isItsOwn = activeThreadID == receipt.threadID && sessionStartDate == receipt.sessionStart
+        if state != .idle, !isItsOwn,
            overlaps(sessionStartDate, now(), without: pausedSpans) { return true }
         return archive.records.contains {
-            guard $0.id != record.id, !isItsOwn($0.threadID, $0.start) else { return false }
+            guard $0.id != record.id else { return false }
             if $0.threadID == receipt.threadID, $0.exactPausedSpans == nil {
                 let shared = min($0.end, record.end).timeIntervalSince(max($0.start, record.start))
                 return shared > 0 && $0.workSeconds - ($0.span - shared) >= 1

@@ -216,7 +216,12 @@ struct StoryAgentGroupCard: View {
 
     private var spoken: String {
         let length = group.duration.map(Tokens.spent)
-        let summary = [group.whileAway ? "Agent session while you were away" : nil,
+        // Part of it can be from before the person left, or after they were back.
+        let away = group.awayWork.reduce(0) { $0 + $1.duration }
+        let isAllAway = (group.duration ?? 0) - away < 60
+        let session = isAllAway ? "Agent session while you were away"
+            : "Agent session, \(Tokens.spent(away)) of it while you were away"
+        let summary = [group.whileAway ? session : nil,
                        group.tools.map(\.name).joined(separator: ", "), group.storyPurpose?.displayName, length, detail]
             .compactMap { $0 }.joined(separator: ", ")
         let marks = group.runs.filter { $0.kind.isWait || $0.ranges.isEmpty || $0.ongoing }.map(\.storySpoken)

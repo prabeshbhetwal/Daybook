@@ -142,9 +142,12 @@ extension SessionEngine {
     /// Keeps the first input after an absence whose session's end is still to
     /// be saved, so the time from then on is not asked about.
     func noteReturnToRefusedEnd(on event: SessionEvent) {
-        guard let absence = refusedAbsence, absence.returned == nil, awayInterval == nil,
-              case .idleObserved(let seconds) = event, seconds < FocusConstants.awayDebounce else { return }
+        guard let absence = refusedAbsence, absence.returned == nil,
+              case .idleObserved(let seconds) = event else { return }
         let lastInput = now().addingTimeInterval(-max(0, seconds))
+        // No input since Daybook was closed: the absence simply went on.
+        if let seen = absence.lastSeen, lastInput <= seen { refusedAbsence?.lastSeen = nil }
+        guard awayInterval == nil, seconds < FocusConstants.awayDebounce else { return }
         if lastInput.timeIntervalSince(absence.left) >= 1 { refusedAbsence?.returned = lastInput }
     }
 
