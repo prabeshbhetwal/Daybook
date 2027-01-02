@@ -8,6 +8,8 @@ struct AwayAnswerContext: Equatable {
     var note: String?
     var keepsTask = true
     var endsSession = false
+    /// The session had already ended, so no answer carries it on or ends it.
+    var sessionEnded = false
     var minimumBreak: TimeInterval = 0
     var retainedReason: String?
     /// The meeting in the calendar that the absence most likely was.
@@ -21,15 +23,15 @@ struct AwayAnswerContext: Equatable {
 
     func caption(for answer: UserDecision, away: TimeInterval) -> String {
         let length = Self.duration(away)
-        let next = endsSession ? "Session ends." : keepsTask ? "Same task." : "New task."
+        let next = sessionEnded ? "" : endsSession ? " Session ends." : keepsTask ? " Same task." : " New task."
         switch answer {
         case .tookBreak:
             let effect = away >= minimumBreak ? "Logs a \(length) break." : "\(length) too short to log."
-            return "\(effect) \(next)"
+            return effect + next
         case .mergeTime:
             return endsSession ? "\(length) of work. Session ends." : "Adds \(length) of work to this task."
         case .continueSession:
-            return "\(length) uncounted. \(next)"
+            return "\(length) uncounted." + next
         case .resetTimer:
             return "\(length) uncounted. Starts a new task."
         }

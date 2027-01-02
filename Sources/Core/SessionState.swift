@@ -155,6 +155,18 @@ enum LongAwayTransitionOutcome: Equatable {
 struct LongAwayTransitionResult: Equatable {
     let request: LongAwayTransitionRequest
     let outcome: LongAwayTransitionOutcome
+    /// When nobody was at the session any more: where its record ends.
+    var leftAt: Date? = nil
+}
+
+/// A session that ended by itself because the person had gone, kept until they
+/// are back to say what the time was.
+struct ClosedAbsence: Equatable {
+    let left: Date
+    let name: String
+    let workType: WorkType
+    let threadID: UUID
+    let sessionStart: Date
 }
 
 enum UserDecision: String, Codable, Equatable, CaseIterable {

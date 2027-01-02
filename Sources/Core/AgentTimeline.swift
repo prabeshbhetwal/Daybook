@@ -102,6 +102,9 @@ enum AgentTimeline {
         let participants: [Tool]
         let hasDeclaredWork: Bool
         let hasYou: Bool
+        /// When an agent still at work as the session began had started, so
+        /// its run is not read as one that began with the session.
+        var startedBefore: Date? = nil
 
         var participant: Participant {
             let worked = !agent.isEmpty || tools.contains { !$0.kind.isWait }
@@ -146,9 +149,12 @@ enum AgentTimeline {
         let runs: [Run]
         let ranges: [DateInterval]
         let duration: TimeInterval?
+        /// The work of one absence, gathered (`gathering`).
+        let whileAway: Bool
 
-        init(runs: [Run]) {
+        init(runs: [Run], whileAway: Bool = false) {
             self.runs = runs
+            self.whileAway = whileAway
             start = runs.map(\.start).min() ?? .distantPast
             end = runs.map(\.end).max() ?? start
             let working = runs.filter { !$0.kind.isWait }
@@ -191,12 +197,43 @@ enum AgentTimeline {
         }) {
             let inside = remaining.compactMap { clipped($0, to: session.bounds) }
             remaining = remaining.flatMap { outside($0, of: session.bounds) }
-            if let detail = participation(in: session, activity: inside) {
+            if var detail = participation(in: session, activity: inside) {
+                detail.startedBefore = startBefore(session.bounds.start, in: visible)
                 result.sessions[session.id] = detail
             }
         }
         result.outside = groups(runs(remaining), avoiding: sessions.map(\.bounds))
         return result
+    }
+
+    /// The start of the earliest work already under way at `moment`. Pieces of
+    /// one tool's run that touch are one run.
+    private static func startBefore(_ moment: Date, in activity: [Activity]) -> Date? {
+        Dictionary(grouping: activity.filter { !$0.kind.isWait }, by: \.tool).values.compactMap { work in
+            AgentLane.merged(work.compactMap(\.range)).first {
+                $0.start < moment && $0.end > moment && moment.timeIntervalSince($0.start) >= 60
+            }?.start
+        }.min()
+    }
+
+    /// Puts all the work of one absence in one group, however many agents and
+    /// pauses it had. A group belongs to the absence that holds at least half
+    /// of it, and work beside an absence keeps its own row.
+    static func gathering(_ groups: [Group], whileAway absences: [DateInterval]) -> [Group] {
+        let absences = absences.filter { $0.duration >= AgentPresence.window }.sorted { $0.start < $1.start }
+        guard !absences.isEmpty else { return groups }
+        var gathered: [Int: [Group]] = [:]
+        var result: [Group] = []
+        for group in groups {
+            let span = DateInterval(start: group.start, end: max(group.start, group.end))
+            let home = absences.firstIndex { absence in
+                span.duration > 0 ? (absence.intersection(with: span)?.duration ?? 0) * 2 >= span.duration
+                    : absence.holds(span.start)
+            }
+            if let home { gathered[home, default: []].append(group) } else { result.append(group) }
+        }
+        result += gathered.values.map { Group(runs: $0.flatMap(\.runs), whileAway: true) }
+        return result.sorted { $0.start < $1.start }
     }
 
     static func participation(in session: Session, activity: [Activity]) -> Participation? {
@@ -274,7 +311,7 @@ enum AgentTimeline {
         let unplaced = Dictionary(grouping: points, by: \.start).values.map {
             Group(runs: $0.flatMap(\.runs).sorted { $0.id < $1.id })
         }
-        return (confirmed.map(Group.init) + unplaced).sorted { $0.start < $1.start }
+        return (confirmed.map { Group(runs: $0) } + unplaced).sorted { $0.start < $1.start }
     }
 
     static func runs(_ activity: [Activity], bridge: TimeInterval = 0,

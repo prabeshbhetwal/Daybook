@@ -89,6 +89,8 @@ struct StoryDayProjectionCacheKey: Hashable {
     let usageRevision: Int
     let overlayRevision: Int
     let decisionHistoryRevision: Int
+    /// A question filed on return from an absence writes no history.
+    var awayDecisionCount = 0
     let metadataRevision: Int
     /// What counts toward focus follows the category catalogue, which changes with no record written.
     let catalogueGeneration: UInt64
@@ -207,6 +209,7 @@ extension SessionStore {
                 reaching: (dayBounds?.end ?? .distantFuture).addingTimeInterval(86_400)) ?? -1,
             overlayRevision: -1,
             decisionHistoryRevision: engine.decisionHistoryRevision,
+            awayDecisionCount: engine.awayDecisions.count,
             metadataRevision: revision.metadata,
             catalogueGeneration: revision.catalogue,
             machineEventCount: machineEventLog?.events.count ?? 0,

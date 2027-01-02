@@ -34,6 +34,12 @@ struct TodayBriefing: View {
                             .font(Tokens.Typography.body)
                             .foregroundStyle(StoryStyle.supportingInk)
                             .fixedSize(horizontal: false, vertical: true)
+                        if let agents = reading.agents {
+                            Text(durations: agents)
+                                .font(Tokens.Typography.body)
+                                .foregroundStyle(StoryStyle.supportingInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .railCard()
                 }

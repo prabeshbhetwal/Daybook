@@ -196,6 +196,11 @@ struct StoryAgentGroupCard: View {
     private var listsRuns: Bool { group.isCompletedCoding && group.ranges.count > 1 }
 
     private var caption: String? {
+        guard group.whileAway else { return detail }
+        return [names, detail].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var detail: String? {
         if group.duration == nil { return "Started \(Tokens.timeOfDayOnly(group.start))" }
         if group.runs.allSatisfy({ $0.kind.isWait }) { return "Waiting for you" }
         if listsRuns { return "\(group.ranges.count) runs outside a session" }
@@ -203,13 +208,16 @@ struct StoryAgentGroupCard: View {
         return showsTimes ? nil : Tokens.timeRange(group.start, group.end)
     }
 
-    private var title: String {
+    private var title: String { group.whileAway ? "Agent session" : names }
+
+    private var names: String {
         group.tools.count > 3 ? "\(group.tools.count) agents" : group.tools.map(\.name).joined(separator: ", ")
     }
 
     private var spoken: String {
         let length = group.duration.map(Tokens.spent)
-        let summary = [group.tools.map(\.name).joined(separator: ", "), group.storyPurpose?.displayName, length, caption]
+        let summary = [group.whileAway ? "Agent session while you were away" : nil,
+                       group.tools.map(\.name).joined(separator: ", "), group.storyPurpose?.displayName, length, detail]
             .compactMap { $0 }.joined(separator: ", ")
         let marks = group.runs.filter { $0.kind.isWait || $0.ranges.isEmpty || $0.ongoing }.map(\.storySpoken)
         return ([summary] + marks).joined(separator: ". ")
@@ -248,7 +256,9 @@ struct StoryAgentStrip: View {
         let names = detail.tools.filter { tool in
             !tool.kind.isWait && tool.ranges.contains { $0.start <= range.start && range.end <= $0.end }
         }.map(\.tool.name)
-        return names.isEmpty ? "Agent" : Set(names).sorted().joined(separator: ", ")
+        let name = names.isEmpty ? "Agent" : Set(names).sorted().joined(separator: ", ")
+        guard let since = detail.startedBefore, range.start <= detail.bounds.start else { return name }
+        return "\(name), at work since \(Tokens.timeOfDayOnly(since))"
     }
 
     private var spoken: String {

@@ -13,6 +13,9 @@ enum T3AgentPresenceReader {
     struct ActiveTurn: Equatable, Hashable {
         let id: String
         let workspacePath: String?
+        /// The coding tool T3 Code runs the turn with, by T3's own name for it.
+        var driver: String? = nil
+        var startedAt: Date? = nil
     }
 
     enum SnapshotReading: Equatable {
@@ -80,6 +83,9 @@ enum T3AgentPresenceReader {
     }
 
     private static let maxRuntimeFileBytes = 16_384
+    /// The file can pass a gigabyte, and a Mac busy with several agents can take
+    /// a second to read its first pages. Reads stay off the main thread, two at most.
+    private static let liveDeadlineNanoseconds: UInt64 = 2_000_000_000
     private static let vfsName = "daybook_t3_ro"
     private static let tokenPrefix = "/daybook-t3/"
     // SQLite Unix byte ranges (lockingv3.html and walformat.html).
@@ -663,7 +669,7 @@ enum T3AgentPresenceReader {
             inDirFD: dirFD,
             fileName: "statev2.sqlite",
             serverStartedAt: started,
-            deadlineNanoseconds: 500_000_000,
+            deadlineNanoseconds: liveDeadlineNanoseconds,
             handle: handle)
     }
 
@@ -702,6 +708,63 @@ enum T3AgentPresenceReader {
             serverStartedAt: serverStartedAt,
             deadlineNanoseconds: deadlineNanoseconds,
             handle: handle)
+    }
+
+    /// How much a T3 Code database can tell about a turn, fullest first.
+    private enum TurnDetail: CaseIterable {
+        case provider, project, turn
+    }
+
+    /// Starts from the turns, which T3 Code indexes while they are live, and
+    /// walks outwards by key. The first `IN` list repeats that index's own
+    /// condition so SQLite can use it. Starting from the runs read the day's whole history,
+    /// which on a large file outlasted the deadline and lost the agents' time.
+    private static func turnSQL(_ detail: TurnDetail) -> String {
+        var columns = "turn.provider_turn_id, CAST(turn.started_at AS TEXT)"
+        var joins = ""
+        if detail != .turn {
+            columns += """
+                , CASE WHEN length(CAST(project.workspace_root AS BLOB)) <= \(AgentEventValidator.maxWorkspacePathBytes)
+                       THEN project.workspace_root END
+                """
+            joins += """
+
+                LEFT JOIN orchestration_v2_projection_threads AS thread
+                    ON thread.thread_id = turn.thread_id
+                LEFT JOIN projection_projects AS project
+                    ON project.project_id = thread.project_id
+                """
+        }
+        if detail == .provider {
+            columns += ", CASE WHEN length(CAST(agent.driver AS BLOB)) <= 64 THEN agent.driver END"
+            joins += """
+
+                LEFT JOIN orchestration_v2_projection_provider_threads AS agent
+                    ON agent.provider_thread_id = turn.provider_thread_id
+                """
+        }
+        return """
+            SELECT \(columns)
+            FROM orchestration_v2_projection_provider_turns AS turn
+            CROSS JOIN orchestration_v2_projection_run_attempts AS attempt
+                ON attempt.attempt_id = turn.run_attempt_id
+            CROSS JOIN orchestration_v2_projection_runs AS run
+                ON run.run_id = attempt.run_id
+            \(joins)
+            WHERE turn.status IN ('starting', 'running', 'waiting')
+                AND turn.status = 'running'
+                AND turn.completed_at IS NULL
+                AND run.status IN ('running', 'waiting')
+                AND run.completed_at IS NULL
+                AND attempt.status IN ('running', 'waiting')
+                AND julianday(turn.started_at) >= julianday(?)
+                AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
+                    WHERE request.provider_turn_id = turn.provider_turn_id
+                        AND request.status = 'pending' AND request.resolved_at IS NULL
+                )
+            LIMIT 257
+            """
     }
 
     private static func readActiveTurns(inDirFD dirFD: Int32,
@@ -761,54 +824,6 @@ enum T3AgentPresenceReader {
 
         sqlite3_busy_timeout(connection, Int32(min(250, deadlineNanoseconds / 1_000_000)))
 
-        let richSQL = """
-            SELECT turn.provider_turn_id,
-                CASE WHEN length(CAST(project.workspace_root AS BLOB)) <= \(AgentEventValidator.maxWorkspacePathBytes)
-                     THEN project.workspace_root END
-            FROM orchestration_v2_projection_runs AS run
-            JOIN orchestration_v2_projection_run_attempts AS attempt USING (run_id)
-            JOIN orchestration_v2_projection_provider_turns AS turn
-                ON turn.run_attempt_id = attempt.attempt_id
-            LEFT JOIN orchestration_v2_projection_threads AS thread
-                ON thread.thread_id = turn.thread_id
-            LEFT JOIN projection_projects AS project
-                ON project.project_id = thread.project_id
-            WHERE run.status IN ('running', 'waiting')
-                AND run.completed_at IS NULL
-                AND attempt.status IN ('running', 'waiting')
-                AND turn.status = 'running'
-                AND turn.completed_at IS NULL
-                AND julianday(turn.started_at) >= julianday(?)
-                AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
-                    WHERE request.provider_turn_id = turn.provider_turn_id
-                        AND request.status = 'pending' AND request.resolved_at IS NULL
-                )
-            ORDER BY turn.provider_turn_id
-            LIMIT 257
-            """
-
-        let minimalSQL = """
-            SELECT turn.provider_turn_id
-            FROM orchestration_v2_projection_runs AS run
-            JOIN orchestration_v2_projection_run_attempts AS attempt USING (run_id)
-            JOIN orchestration_v2_projection_provider_turns AS turn
-                ON turn.run_attempt_id = attempt.attempt_id
-            WHERE run.status IN ('running', 'waiting')
-                AND run.completed_at IS NULL
-                AND attempt.status IN ('running', 'waiting')
-                AND turn.status = 'running'
-                AND turn.completed_at IS NULL
-                AND julianday(turn.started_at) >= julianday(?)
-                AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
-                    WHERE request.provider_turn_id = turn.provider_turn_id
-                        AND request.status = 'pending' AND request.resolved_at IS NULL
-                )
-            ORDER BY turn.provider_turn_id
-            LIMIT 257
-            """
-
         // The session registry retains this context until after the handler
         // is removed, the statement is finalized and the connection is closed.
         sqlite3_progress_handler(connection, 1_000, { rawContext -> Int32 in
@@ -821,16 +836,15 @@ enum T3AgentPresenceReader {
         guard !sessionContext.interrupted else { return .unavailable }
         return AgentTimestampParser.format(serverStartedAt).withCString { threshold in
             var statement: OpaquePointer?
-            var hasProjectJoin = true
-            let richResult = sqlite3_prepare_v2(connection, richSQL, -1, &statement, nil)
-            if richResult != SQLITE_OK {
+            var detail = TurnDetail.provider
+            for candidate in TurnDetail.allCases {
+                detail = candidate
+                let prepared = sqlite3_prepare_v2(connection, turnSQL(candidate), -1, &statement, nil)
+                if prepared == SQLITE_OK { break }
                 sqlite3_finalize(statement)
                 statement = nil
-                guard richResult == SQLITE_ERROR else { return .unavailable }
-                hasProjectJoin = false
-                guard sqlite3_prepare_v2(connection, minimalSQL, -1, &statement, nil) == SQLITE_OK else {
-                    return .unavailable
-                }
+                // Only a missing table or column is worth a plainer question.
+                guard prepared == SQLITE_ERROR, candidate != .turn else { return .unavailable }
             }
             defer { sqlite3_finalize(statement) }
             guard sqlite3_bind_text(statement, 1, threshold, -1, nil) == SQLITE_OK else { return .unavailable }
@@ -860,16 +874,18 @@ enum T3AgentPresenceReader {
                           !id.utf8.contains(0) else {
                         return .unavailable
                     }
-                    let rawWorkspace = hasProjectJoin
-                        ? sqlite3_column_text(statement, 1).map { String(cString: $0) }
-                        : nil
+                    func text(_ column: Int32) -> String? {
+                        sqlite3_column_text(statement, column).map { String(cString: $0) }
+                    }
                     // A partial reading cannot establish that an omitted turn stopped.
                     guard turns.count < 256 else { return .unavailable }
-                    turns.append(ActiveTurn(id: id, workspacePath: rawWorkspace))
+                    turns.append(ActiveTurn(id: id, workspacePath: detail == .turn ? nil : text(2),
+                                            driver: detail == .provider ? text(3) : nil,
+                                            startedAt: text(1).flatMap(AgentTimestampParser.parse)))
                     continue
                 }
                 if result == SQLITE_DONE {
-                    return turns.isEmpty ? .idle : .active(turns)
+                    return turns.isEmpty ? .idle : .active(turns.sorted { $0.id < $1.id })
                 }
                 return .unavailable
             }

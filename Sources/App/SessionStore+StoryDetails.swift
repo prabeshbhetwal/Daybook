@@ -42,7 +42,7 @@ extension AgentTimeline.Group {
     /// The CLI identifies its work directly. Its terminal host and the
     /// separate Claude desktop app keep their own app categories.
     var storyPurpose: AppPurpose? {
-        lanes.count == 1 && lanes.first?.tool.adapterID == "claude-code" ? .coding : nil
+        !whileAway && lanes.count == 1 && lanes.first?.tool.adapterID == "claude-code" ? .coding : nil
     }
 
     var isCompletedCoding: Bool {
@@ -286,6 +286,7 @@ extension SessionStore {
         var moments = storyMoments(on: selectedDate, calendar: calendar,
                                   agentRuns: (agents ?? storyAgents(in: day).timeline).outside)
         keepStoryHoles(of: moments, on: day.start)
+        moments = gatheringAgentWork(in: moments, clipped: clipped)
         var notices: [StoryTimelineItem] = []
         for receipt in engine.awayDecisions {
             // A saved meeting shows as its own session, with the time around it as it was.
@@ -408,6 +409,26 @@ extension SessionStore {
             if lhs.isLive != rhs.isLive { return lhs.isLive }
             return lhs.start == rhs.start ? lhs.id < rhs.id : lhs.start > rhs.start
         }.groupingCodingRuns()
+    }
+
+    /// One Agent session for everything agents did across one absence. Judged
+    /// before an answer cuts the gap, so answering does not regroup the day.
+    private func gatheringAgentWork(in moments: [StoryMoment],
+                                    clipped: (DateInterval) -> DateInterval?) -> [StoryMoment] {
+        var groups: [AgentTimeline.Group] = [], absences: [DateInterval] = [], others: [StoryMoment] = []
+        for moment in moments {
+            if case .agent(let group) = moment { groups.append(group); continue }
+            if case .unrecorded(let gap, _) = moment { absences.append(gap) }
+            others.append(moment)
+        }
+        guard !groups.isEmpty else { return moments }
+        absences += engine.awayDecisions.compactMap { clipped($0.range) }
+        if let range = engine.pendingAwayRange ?? pendingAwayRange,
+           let pending = clipped(DateInterval(start: range.start, end: max(range.start, range.end))) {
+            absences.append(pending)
+        }
+        let gathered = AgentTimeline.gathering(groups, whileAway: AgentLane.merged(absences))
+        return others + gathered.map(StoryMoment.agent)
     }
 
     /// The rename a break's own row can undo: the last change made to the

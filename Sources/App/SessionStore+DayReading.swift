@@ -48,6 +48,8 @@ struct TodayCardReading: Equatable {
     let ribbon: DayRibbon?
     let goal: GoalProgress?
     let headline: String
+    /// What agents did while nobody was at the Mac.
+    var agents: String? = nil
 
     struct Cause: Equatable {
         let minute: Int
@@ -103,7 +105,8 @@ extension SessionStore {
         case .none: return nil
         case .evening:
             let headline = dayReviewHeadline(rhythm, on: today)
-            return TodayCardReading(date: today, yesterday: nil, ribbon: nil, goal: nil, headline: headline)
+            return TodayCardReading(date: today, yesterday: nil, ribbon: nil, goal: nil, headline: headline,
+                                    agents: Self.agentsAwayLine(storyDayProjection(on: today, calendar: calendar)))
         case .yesterday:
             guard let yesterday else { return nil }
             let day = storyDayProjection(on: yesterday, calendar: calendar)
@@ -116,6 +119,31 @@ extension SessionStore {
             return TodayCardReading(date: yesterday, yesterday: notePlace(forDayContaining: yesterday),
                                     ribbon: ribbon, goal: progress, headline: headline)
         }
+    }
+
+    /// "Agents worked for 3h 5m today, 1h 11m of it while you were away." Nil
+    /// until they have worked a minute of an absence. Work at once counts once.
+    static func agentsAwayLine(_ day: StoryDayProjection) -> String? {
+        var away: [DateInterval] = [], all = day.agentSessions.values.flatMap(\.agent)
+        var tools = Set(day.agentSessions.values.filter { !$0.agent.isEmpty }.flatMap(\.participants))
+        for case .moment(.agent(let group)) in day.chronology {
+            let work = group.lanes.flatMap(\.work)
+            all += work
+            tools.formUnion(group.lanes.filter { !$0.work.isEmpty }.map(\.tool))
+            if group.whileAway { away += work }
+        }
+        func seconds(_ ranges: [DateInterval]) -> TimeInterval {
+            AgentLane.merged(ranges).reduce(0) { $0 + $1.duration }
+        }
+        let alone = seconds(away), total = seconds(all)
+        guard alone >= 60 else { return nil }
+        let named = tools.filter { !$0.adapterID.isEmpty }
+        let subject = tools.count == 1 ? named.first?.name ?? "Agents" : "Agents"
+        guard total - alone >= 60 else {
+            return "\(subject) worked for \(DurationText.precise(alone)) while you were away."
+        }
+        return "\(subject) worked for \(DurationText.precise(total)) today, "
+            + "\(DurationText.precise(alone)) of it while you were away."
     }
 
     func mastheadRibbon(for projection: StoryDayProjection) -> DayRibbon? {

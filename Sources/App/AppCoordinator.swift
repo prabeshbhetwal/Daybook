@@ -1015,6 +1015,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         engine.onAwayQuestionNeedsAttention = { [weak self] in
             Task { @MainActor in self?.awayPrompter.reopenIfPending() }
         }
+        engine.onClosedAbsenceEnded = { [weak self] receipt in
+            Task { @MainActor in self?.awayPrompter.presentFiled(receipt) }
+        }
 
         // A nudge, never a block: it does not pause the session or take focus.
         observeMusicPlayback()
