@@ -72,7 +72,8 @@ extension SelfTest {
                 .focusParking, .focusParked, .focusParkedMultiple,
                 .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon, .beforeMeetingSettingsDenied,
                 .beforeMeetingSettingsCalendars,
-                .meetingUnderWay, .meetingAway, .meetingAwayFull, .meetingGoalPlan
+                .meetingUnderWay, .meetingAway, .meetingAwayFull, .meetingGoalPlan,
+                .reviewTomorrowCalendar, .rhythmUpcomingMeetings
             ]
 
             expect(SnapshotScenario.allCases == required,

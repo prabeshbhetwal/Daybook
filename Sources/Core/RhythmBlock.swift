@@ -21,6 +21,18 @@ struct RhythmBlock: Identifiable, Equatable {
 }
 
 extension Rhythm {
+    static func blockRanges(on day: Date, calendar: Calendar) -> [DateInterval] {
+        let midnight = calendar.startOfDay(for: day)
+        guard let nextMidnight = SessionRecord.dayBounds(day, calendar: calendar)?.end else { return [] }
+        let starts = stride(from: 0, to: 24, by: 3).compactMap {
+            calendar.date(bySettingHour: $0, minute: 0, second: 0, of: midnight)
+        }
+        return starts.enumerated().map { index, start in
+            let end = index + 1 < starts.count ? starts[index + 1] : nextMidnight
+            return DateInterval(start: start, end: end)
+        }
+    }
+
     /// Eight blocks from midnight, cut at clock hours 0, 3, 6 ... 21 so the
     /// labels stay true on a day whose clocks change. `focus` answers how
     /// much of an interval counted as focus; it is capped at the app use
@@ -30,13 +42,8 @@ extension Rhythm {
                        calendar: Calendar = .current,
                        focusSpans: [DateInterval] = [],
                        focus: (DateInterval) -> TimeInterval) -> [RhythmBlock] {
-        let midnight = calendar.startOfDay(for: day)
-        guard let nextMidnight = SessionRecord.dayBounds(day, calendar: calendar)?.end else { return [] }
-        let starts = stride(from: 0, to: 24, by: 3).compactMap {
-            calendar.date(bySettingHour: $0, minute: 0, second: 0, of: midnight)
-        }
-        return starts.enumerated().map { index, start in
-            let end = index + 1 < starts.count ? starts[index + 1] : nextMidnight
+        blockRanges(on: day, calendar: calendar).map { range in
+            let start = range.start, end = range.end
             var byApp: [String: TimeInterval] = [:]
             var focusByApp: [String: TimeInterval] = [:]
             var names: [String: String] = [:]
@@ -54,7 +61,7 @@ extension Rhythm {
                 if names[segment.bundleID] == nil { names[segment.bundleID] = segment.appName }
             }
             let top = leader(byApp), focusTop = leader(focusByApp)
-            let focused = total > 0 ? min(total, max(0, focus(DateInterval(start: start, end: end)))) : 0
+            let focused = total > 0 ? min(total, max(0, focus(range))) : 0
             return RhythmBlock(start: start, end: end, seconds: total, focusSeconds: focused,
                                topBundleID: top, topAppName: top.flatMap { names[$0] },
                                focusAppName: focusTop.flatMap { names[$0] },

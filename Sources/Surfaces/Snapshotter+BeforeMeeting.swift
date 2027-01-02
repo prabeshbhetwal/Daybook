@@ -123,6 +123,33 @@ extension Snapshotter {
         store.refresh()
     }
 
+    static func reviewRhythmCalendarStore(for scenario: SnapshotScenario) -> SessionStore {
+        let isReview = scenario == .reviewTomorrowCalendar
+        let store = isReview ? finishLineStore(for: .finishLineReview) : dayReadingStore(for: .storyDayMidday)
+        let now = store.now()
+        let calendar = store.periodCalendar
+        let day = isReview ? (calendar.date(byAdding: .day, value: 1, to: now) ?? now) : now
+        let work = CalendarInfo(id: "cal-work", title: "Work")
+        func at(_ hour: Int, _ minute: Int) -> Date {
+            calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day
+        }
+        let events: [CalendarEvent]
+        if isReview {
+            events = [
+                CalendarEvent(title: "Trail briefing", start: at(9, 0), end: at(9, 45), calendarID: work.id),
+                CalendarEvent(title: "Map review", start: at(12, 30), end: at(14, 0), calendarID: work.id),
+                CalendarEvent(title: "Survey handoff", start: at(16, 0), end: at(16, 30), calendarID: work.id),
+            ]
+        } else {
+            events = [
+                CalendarEvent(title: "Route planning", start: at(12, 30), end: at(13, 15), calendarID: work.id),
+                CalendarEvent(title: "Field notes", start: at(14, 45), end: at(16, 0), calendarID: work.id),
+            ]
+        }
+        attach(events, to: store)
+        return store
+    }
+
     static func beforeMeetingCalendarAccess(for scenario: SnapshotScenario) -> CalendarAccess {
         let reader: SnapshotCalendarReader
         switch scenario {

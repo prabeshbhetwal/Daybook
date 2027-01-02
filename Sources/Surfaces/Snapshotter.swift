@@ -31,6 +31,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     case beforeMeetingSuggestion, beforeMeetingFreeTimeOnly, beforeMeetingRunningSoon, beforeMeetingSettingsDenied
     case beforeMeetingSettingsCalendars
     case meetingUnderWay, meetingAway, meetingAwayFull, meetingGoalPlan
+    case reviewTomorrowCalendar, rhythmUpcomingMeetings
 
     var id: String { rawValue }
 
@@ -63,6 +64,8 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .beforeMeetingRunningSoon: return "Before meeting — quiet line during a session"
         case .beforeMeetingSettingsDenied: return "Settings — Calendar access blocked"
         case .beforeMeetingSettingsCalendars: return "Settings — Calendars with the same name"
+        case .reviewTomorrowCalendar: return "Day Review — tomorrow's clear time"
+        case .rhythmUpcomingMeetings: return "Today — upcoming meetings in Time of day"
         case .syncAndSharing: return "Settings — Sync and Sharing"
         case .storyArrangeCards: return "Story — arranging cards"
         case .storyArrangeHeld: return "Story — a card held while arranging"
@@ -239,7 +242,8 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
              .dailyReview, .dailyReviewPast, .dailyReviewSparse,
              .storyArrangeCards, .storyArrangeHeld, .storyGoalDetail, .storyAppDetail,
              .storyBriefing, .storyDayMidday, .storyDayEvening,
-             .finishLineRibbon, .finishLineQuiet, .finishLineReview, .finishLineMorning, .meetingGoalPlan:
+             .finishLineRibbon, .finishLineQuiet, .finishLineReview, .finishLineMorning, .meetingGoalPlan,
+             .reviewTomorrowCalendar, .rhythmUpcomingMeetings:
             return .story
         case .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsPomodoro, .settingsAutomatic,
              .settingsTracking, .settingsAppearance, .settingsData, .settingsUpdates, .settingsAdvanced,
@@ -610,6 +614,8 @@ enum Snapshotter {
             return beforeMeetingStore(for: scenario)
         case .meetingGoalPlan:
             return meetingGoalPlanStore()
+        case .reviewTomorrowCalendar, .rhythmUpcomingMeetings:
+            return reviewRhythmCalendarStore(for: scenario)
         case .beforeMeetingSettingsDenied, .beforeMeetingSettingsCalendars:
             return FixtureFactory.store(for: .running)
         case .focusFirstRun:
@@ -765,7 +771,7 @@ enum Snapshotter {
              .dailyReviewSparse, .dailyReviewNarrow,
              .projects, .projectHistoryDetail, .projectsEmpty, .projectSuggestions,
              .agentHistory, .agentHistoryWeek, .agentHistoryQuarter, .agentHistoryEmpty,
-             .syncAndSharing, .workPatternsEmpty, .finishLineReview:
+             .syncAndSharing, .workPatternsEmpty, .finishLineReview, .reviewTomorrowCalendar:
             openWorkspace(for: scenario, on: navigation)
         case .reviewHistorySelection, .historyRail, .askPanelHistory:
             navigation.open(tab: .review)
@@ -844,6 +850,7 @@ enum Snapshotter {
         switch item.scenario {
         case .storyBriefing, .storyDayMidday, .storyDayEvening, .dailyReview, .dailyReviewPast, .dailyReviewSparse,
              .finishLineRibbon, .finishLineQuiet, .finishLineReview, .finishLineMorning,
+             .reviewTomorrowCalendar, .rhythmUpcomingMeetings,
              .historyRail, .projects, .projectsEmpty, .projectSuggestions, .agentHistory, .agentHistoryWeek,
              .agentHistoryQuarter, .agentHistoryEmpty:
             return CGSize(width: width, height: 780.zoomed)
@@ -901,6 +908,9 @@ enum Snapshotter {
         }
         if item.scenario == .beforeMeetingSettingsDenied || item.scenario == .beforeMeetingSettingsCalendars {
             persistence.useCalendar = true
+        }
+        if item.scenario == .rhythmUpcomingMeetings {
+            persistence.storyTileOrderRawValue = StoryTileKind.raw(from: [.rhythm])
         }
         let dataDirectory = settingsDataDirectory
         let diagnostics = SettingsDiagnostics(

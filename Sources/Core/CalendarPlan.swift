@@ -39,6 +39,13 @@ struct CalendarGlance: Equatable {
     var untilFinish: CalendarStretch?
     /// Tomorrow's working day, when it holds a meeting.
     var tomorrow: CalendarStretch?
+    /// Today's remaining meeting seconds, keyed by the start of each Rhythm column.
+    var rhythmMeetingSeconds: [Date: TimeInterval] = [:]
+
+    var tomorrowClearTime: DateInterval? {
+        guard let longest = tomorrow?.longestClear, longest.duration >= 15 * 60 else { return nil }
+        return longest
+    }
 }
 
 /// Pure rules for planning around meetings. A meeting here is at most three
@@ -105,6 +112,19 @@ enum CalendarPlan {
         return 1 + Int((gap - work) / (work + max(0, rest)))
     }
 
+    static func rhythmMeetingSeconds(in meetings: [UpcomingMeeting], from minute: Date,
+                                     calendar: Calendar) -> [Date: TimeInterval] {
+        guard !meetings.isEmpty else { return [:] }
+        var seconds: [Date: TimeInterval] = [:]
+        for column in Rhythm.blockRanges(on: minute, calendar: calendar) where column.end > minute {
+            let range = DateInterval(start: max(column.start, minute), end: column.end)
+            let stretch = CalendarStretch(range: range, meetings: meetings)
+            let busySeconds = stretch.busy.reduce(0.0) { $0 + $1.duration }
+            if busySeconds > 0 { seconds[column.start] = busySeconds }
+        }
+        return seconds
+    }
+
     static func glance(events: [CalendarEvent], excludedCalendarIDs: Set<String>, now: Date,
                        finishLine: Date?, tomorrowFinishLine: Date?, calendar: Calendar) -> CalendarGlance {
         let meetings = meetings(from: events, excludedCalendarIDs: excludedCalendarIDs)
@@ -119,7 +139,8 @@ enum CalendarPlan {
             untilFinish: finishLine.flatMap { finish in
                 finish > minute ? CalendarStretch(range: DateInterval(start: minute, end: finish), meetings: meetings) : nil
             },
-            tomorrow: tomorrow(after: now, meetings: meetings, finishLine: tomorrowFinishLine, calendar: calendar))
+            tomorrow: tomorrow(after: now, meetings: meetings, finishLine: tomorrowFinishLine, calendar: calendar),
+            rhythmMeetingSeconds: rhythmMeetingSeconds(in: meetings, from: minute, calendar: calendar))
     }
 
     private static func tomorrow(after now: Date, meetings: [UpcomingMeeting], finishLine: Date?,
