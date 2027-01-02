@@ -11,7 +11,7 @@ probe = Path(tempfile.mkdtemp(prefix="insight-calendar-regression-", dir=root / 
 for name in ("Sources", "Assets", "scripts"):
     shutil.copytree(root / name, probe / name)
 shutil.copytree(root / "adapters", probe / "adapters", ignore=shutil.ignore_patterns("node_modules"))
-for name in ("build.sh", "Daybook-Direct.entitlements"):
+for name in ("build.sh", "CHANGELOG.md", "Daybook-Direct.entitlements"):
     shutil.copy2(root / name, probe / name)
 # Seed just the download. The isolated build verifies the pinned hash before unpacking.
 for archive in (root / ".build/vendor").glob("Sparkle-*.tar.xz"):
