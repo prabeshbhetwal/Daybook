@@ -126,6 +126,16 @@ enum CalendarPurposeChecks: CheckSuite {
             _ = memory.replacements(in: twins("a", "b"), excluded: ["a"])
             let guessed = memory.replacements(in: twins("c", "d"), excluded: ["a"])
             expect(guessed.isEmpty, "a calendar left on must not be turned off, got \(guessed.sorted())", &problems)
+
+            // Two off that look the same, back one sync apart: both stay off, and a third is new.
+            var apart = CalendarExclusionMemory()
+            var off: Set<String> = ["a", "b"]
+            _ = apart.replacements(in: twins("a", "b"), excluded: off)
+            off.formUnion(apart.replacements(in: [twins("c", "d")[0]], excluded: off))
+            off.formUnion(apart.replacements(in: twins("c", "d"), excluded: off))
+            expect(off.isSuperset(of: ["c", "d"]), "both namesakes stay off across two syncs, got \(off.sorted())", &problems)
+            expect(apart.replacements(in: twins("c", "d") + [twins("e", "f")[0]], excluded: off).isEmpty,
+                   "a third of that name is a new calendar", &problems)
             return problems
         }
     }
