@@ -288,7 +288,8 @@ extension SessionStore {
         keepStoryHoles(of: moments, on: day.start)
         var notices: [StoryTimelineItem] = []
         for receipt in engine.awayDecisions {
-            guard let range = clipped(receipt.range) else { continue }
+            // A saved meeting shows as its own session, with the time around it as it was.
+            guard receipt.filedMeeting == nil, let range = clipped(receipt.range) else { continue }
             // The receipt is the representation of its classified interval;
             // do not repeat the same break below the green confirmation row.
             moments.removeAll {

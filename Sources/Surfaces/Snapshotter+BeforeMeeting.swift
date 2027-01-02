@@ -90,9 +90,37 @@ extension Snapshotter {
             base.refresh()
             return base
 
+        case .meetingUnderWay:
+            attach([CalendarEvent(title: "Design review", start: now.addingTimeInterval(-4 * 60),
+                                  end: now.addingTimeInterval(26 * 60), calendarID: workCalendar.id)], to: base)
+            return base
+
         default:
             return base
         }
+    }
+
+    /// Midday, two meetings between now and a 5:30 pm finish line.
+    static func meetingGoalPlanStore() -> SessionStore {
+        let store = dayReadingStore(for: .storyDayMidday)
+        store.engine.store.finishLineMinute = 17 * 60 + 30
+        store.engine.store.dailyGoal = 5 * 3_600
+        let now = store.now()
+        attach([CalendarEvent(title: "Design review", start: now.addingTimeInterval(60 * 60),
+                              end: now.addingTimeInterval(105 * 60), calendarID: "work"),
+                CalendarEvent(title: "Planning", start: now.addingTimeInterval(210 * 60),
+                              end: now.addingTimeInterval(270 * 60), calendarID: "work")], to: store)
+        return store
+    }
+
+    private static func attach(_ events: [CalendarEvent], to store: SessionStore) {
+        let now = store.now()
+        store.engine.store.useCalendar = true
+        store.attach(calendar: CalendarAccess(
+            reader: SnapshotCalendarReader(status: .fullAccess, calendars: [CalendarInfo(id: "work", title: "Work")],
+                                           events: events),
+            isEnabled: { true }, now: { now }, workQueue: { $0() }, deliver: { $0() }))
+        store.refresh()
     }
 
     static func beforeMeetingCalendarAccess(for scenario: SnapshotScenario) -> CalendarAccess {

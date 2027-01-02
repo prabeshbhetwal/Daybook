@@ -329,7 +329,8 @@ struct DailyReviewView: View {
                                           error: store.pendingAwaySaveError,
                                           onRetry: { store.retryPendingAwayDecision(expectedID: id) },
                                           onAnswer: { store.resolve($0, expectedID: id) },
-                                          onReason: { store.resolve(.tookBreak, label: $0, expectedID: id) })
+                                          onReason: { store.resolve(.tookBreak, label: $0, expectedID: id) },
+                                          onMeeting: { store.resolveAway(as: $0, expectedID: id) })
                         }
                     case .unansweredAway:
                         if let receipt = item.receipt, let range = item.visibleRange {

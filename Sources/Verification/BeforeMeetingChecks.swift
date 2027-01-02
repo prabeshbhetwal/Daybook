@@ -1151,7 +1151,7 @@ enum BeforeMeetingChecks: CheckSuite {
                    "calendar preference keys must stay excluded from backupSnapshot", &problems)
 
             // Every user-facing privacy sentence accurately states that only turned-off calendar
-            // identifiers are saved, never names or events.
+            // identifiers are saved, and a meeting's name only by choice.
             let calendarSection = SettingsPrivacyDisclosure.current.sections.first { $0.id == "calendar" }
             let disclosureText = calendarSection?.items.map(\.text).joined(separator: " ") ?? ""
             let helpText = SettingsHelpText.calendar.map(\.text).joined(separator: " ")
@@ -1163,6 +1163,7 @@ enum BeforeMeetingChecks: CheckSuite {
             ] {
                 expect(copy.localizedCaseInsensitiveContains("identifier")
                        && copy.localizedCaseInsensitiveContains("never")
+                       && copy.localizedCaseInsensitiveContains("choose")
                        && !copy.localizedCaseInsensitiveContains("never saves calendar details"),
                        "\(label) must accurately describe saved excluded calendar identifiers, got: \(copy)",
                        &problems)

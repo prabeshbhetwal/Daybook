@@ -525,7 +525,7 @@ ${FLAVOR_PLIST_KEYS}
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Spoken session notes are turned into text, on this Mac where your language allows it.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Daybook reads calendar and account names and upcoming event titles, times, status and availability in memory only, to show the time before meetings. Daybook saves locally only which calendars you turned off, by identifier, never names or events.</string>
+	<string>Daybook reads calendar and account names and upcoming event titles, times, status and availability in memory, to show the time your meetings leave. Daybook saves locally only which calendars you turned off, by identifier, and the name and time of a meeting you choose for a session, never anything else.</string>
 ${ICON_KEYS}
 </dict>
 </plist>

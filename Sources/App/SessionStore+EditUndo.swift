@@ -13,6 +13,7 @@ enum EditUndoKind: Equatable {
     case merge(String)
     case addition(String)
     case awayAnswer(UserDecision)
+    case awayMeeting(String)
 
     init(_ state: SessionStoreCorrectionState) {
         switch state.correction {
@@ -42,6 +43,7 @@ enum EditUndoKind: Equatable {
         case .split(let name): return Self.title("Split", of: name)
         case .merge(let name): return Self.title("Merge Back", of: name)
         case .addition(let name): return Self.title("Log Session", of: name)
+        case .awayMeeting(let name): return Self.title("Log Meeting", of: name)
         case .awayAnswer(.tookBreak): return "Undo Break"
         case .awayAnswer(.mergeTime): return "Undo Count as Focus"
         case .awayAnswer(.continueSession), .awayAnswer(.resetTimer): return "Undo Leave Uncounted"
@@ -81,7 +83,9 @@ extension SessionStore {
         guard canUndoCorrection, !engine.archive.isReadOnly else { return nil }
         switch lastUndo {
         case .awayAnswer?:
-            guard engine.canUndoAwayDecision, let decision = engine.lastResolvedAwayDecision?.decision else { return nil }
+            guard engine.canUndoAwayDecision, let answer = engine.lastResolvedAwayDecision,
+                  let decision = answer.decision else { return nil }
+            if let meeting = answer.filedMeeting { return .awayMeeting(meeting.name) }
             return .awayAnswer(decision)
         case .field(let state)?:
             return EditUndoKind(state)

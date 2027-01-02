@@ -31,6 +31,8 @@ struct CalendarGlance: Equatable {
     var meetings: [UpcomingMeeting] = []
     /// The meeting going on now.
     var underWay: UpcomingMeeting?
+    /// Whole minutes since it began.
+    var underWayMinutes: Int?
     /// The next meeting within the three hours Focus looks ahead.
     var next: UpcomingMeeting?
     /// From now to today's finish line, when one is set and still ahead.
@@ -108,9 +110,11 @@ enum CalendarPlan {
         let meetings = meetings(from: events, excludedCalendarIDs: excludedCalendarIDs)
         // To the minute, so the surfaces are told once a minute and not once a second.
         let minute = calendar.dateInterval(of: .minute, for: now)?.start ?? now
+        let current = underWay(in: meetings, at: now)
         return CalendarGlance(
             meetings: meetings,
-            underWay: underWay(in: meetings, at: now),
+            underWay: current,
+            underWayMinutes: current.map { Int(now.timeIntervalSince($0.start) / 60) },
             next: BeforeMeeting.nextMeeting(from: events, now: now, excludedCalendarIDs: excludedCalendarIDs),
             untilFinish: finishLine.flatMap { finish in
                 finish > minute ? CalendarStretch(range: DateInterval(start: minute, end: finish), meetings: meetings) : nil

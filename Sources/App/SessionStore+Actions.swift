@@ -105,6 +105,22 @@ extension SessionStore {
         refresh()
     }
 
+    /// The meeting under way, unless it is the session already running.
+    var startableMeeting: UpcomingMeeting? {
+        guard let meeting = calendarGlance?.underWay, !hasUnresolvedAwayDecision, !automationWaits || !isIdle else { return nil }
+        guard !isIdle else { return meeting }
+        let resolved = SessionNaming.resolve(name: meeting.title, workType: meetingWorkType)
+        let key = ContinuationPolicy.activityKey(name: resolved.name, workType: resolved.workType)
+        return key == ContinuationPolicy.activityKey(name: activeIntent, workType: activeWorkType) ? nil : meeting
+    }
+
+    /// Starts a session for the meeting under way, from now, under its name:
+    /// the name is kept from here on, as a typed one is.
+    func startMeeting(_ meeting: UpcomingMeeting) {
+        guard startableMeeting == meeting else { return }
+        startQuick(QuickStart(id: "meeting", name: meeting.title, workType: meetingWorkType))
+    }
+
     // MARK: - Saved activities
 
     /// Recent names not already pinned, for the menu's second group.

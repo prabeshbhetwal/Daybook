@@ -125,6 +125,9 @@ final class SessionEngine {
     /// answer. Consumed by the next `.tookBreak` and cleared with every
     /// decision, so a label never outlives the question it answered.
     var pendingAwayLabel: String?
+    /// The meeting the absence about to be answered was. Consumed the same way,
+    /// by `.continueSession`.
+    var pendingAwayMeeting: AwayMeeting?
     var awayDecisions: [AwayDecisionReceipt] = []
     /// Compatibility selection; changing selection never discards older rows.
     var lastAwayDecision: AwayDecisionReceipt? {

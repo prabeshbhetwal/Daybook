@@ -30,6 +30,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     case focusParking, focusParked, focusParkedMultiple
     case beforeMeetingSuggestion, beforeMeetingFreeTimeOnly, beforeMeetingRunningSoon, beforeMeetingSettingsDenied
     case beforeMeetingSettingsCalendars
+    case meetingUnderWay, meetingAway, meetingAwayFull, meetingGoalPlan
 
     var id: String { rawValue }
 
@@ -145,6 +146,10 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .activityRuleAmbiguity: return "Activity rules — quiet shared-app choice"
         case .activityRuleAutomatic: return "Activity rules — automatic start"
         case .awayQuick: return "Away — quick prompt"
+        case .meetingUnderWay: return "Focus — a meeting under way, ready to start"
+        case .meetingAway: return "Away — the calendar names the meeting"
+        case .meetingAwayFull: return "Away — full prompt with the meeting"
+        case .meetingGoalPlan: return "Story — the rest of the goal round the day's meetings"
         case .awayFull: return "Away — full prompt"
         case .awayQuickFailure: return "Away — quick prompt save failure"
         case .awayFullFailure: return "Away — full prompt save failure"
@@ -193,9 +198,9 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .focusFirstRun, .focusRunning, .focusPaused, .focusAwaitingDecision, .focusSaveFailure,
              .focusAutomatic, .focusOnBreak, .focusParking, .focusParked, .focusParkedMultiple,
              .focusAgentLane, .focusWaitingAgents, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic,
-             .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon:
+             .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon, .meetingUnderWay:
             return [.minimum, .comfortable, .popover]
-        case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
+        case .meetingAway, .meetingAwayFull, .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
              .dailyReviewNarrow, .finishLineMoment:
             return [.compact]
         default:
@@ -214,7 +219,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .focusFirstRun, .focusRunning, .focusPaused, .focusAwaitingDecision, .focusSaveFailure,
              .focusAutomatic, .focusOnBreak, .focusParking, .focusParked, .focusParkedMultiple,
              .focusAgentLane, .focusWaitingAgents, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic,
-             .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon:
+             .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon, .meetingUnderWay:
             return .focus
         case .todayHistory, .todayHistoryExpanded:
             return .today
@@ -234,7 +239,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
              .dailyReview, .dailyReviewPast, .dailyReviewSparse,
              .storyArrangeCards, .storyArrangeHeld, .storyGoalDetail, .storyAppDetail,
              .storyBriefing, .storyDayMidday, .storyDayEvening,
-             .finishLineRibbon, .finishLineQuiet, .finishLineReview, .finishLineMorning:
+             .finishLineRibbon, .finishLineQuiet, .finishLineReview, .finishLineMorning, .meetingGoalPlan:
             return .story
         case .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsPomodoro, .settingsAutomatic,
              .settingsTracking, .settingsAppearance, .settingsData, .settingsUpdates, .settingsAdvanced,
@@ -243,7 +248,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
              .beforeMeetingSettingsDenied, .beforeMeetingSettingsCalendars:
             return .settings
         case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
-             .storyOrigin, .storySplit, .storyAI, .dailyReviewNarrow, .finishLineMoment:
+             .storyOrigin, .storySplit, .storyAI, .dailyReviewNarrow, .finishLineMoment, .meetingAway, .meetingAwayFull:
             return nil
         }
     }
@@ -539,6 +544,18 @@ enum Snapshotter {
             }
             .snapshotAppearance(item.appearance)
             .frame(width: 520.zoomed, height: 1_120.zoomed))
+        case .meetingAway, .meetingAwayFull:
+            let meeting = AwayMeeting(name: "Design review", workType: .meetings,
+                                      start: reference.addingTimeInterval(-50 * 60),
+                                      end: reference.addingTimeInterval(-5 * 60))
+            let range = (reference.addingTimeInterval(-52 * 60), reference)
+            if item.scenario == .meetingAwayFull {
+                return AnyView(AwayFullPrompt.snapshotView(away: 52 * 60, range: range, meeting: meeting)
+                    .snapshotAppearance(item.appearance))
+            }
+            return AnyView(AwayQuickPanel.snapshotView(away: 52 * 60, range: range, meeting: meeting)
+                .snapshotAppearance(item.appearance)
+                .fixedSize(horizontal: false, vertical: true))
         case .awayQuick, .awayQuickFailure:
             let view = AwayQuickPanel.snapshotView(
                 away: 22 * 60,
@@ -589,8 +606,10 @@ enum Snapshotter {
              .storyBriefing, .storyDayMidday, .storyDayEvening, .workPatternsEmpty,
              .finishLineRibbon, .finishLineQuiet, .finishLineReview, .finishLineMorning:
             return workspaceStore(for: scenario)
-        case .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon:
+        case .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon, .meetingUnderWay:
             return beforeMeetingStore(for: scenario)
+        case .meetingGoalPlan:
+            return meetingGoalPlanStore()
         case .beforeMeetingSettingsDenied, .beforeMeetingSettingsCalendars:
             return FixtureFactory.store(for: .running)
         case .focusFirstRun:
@@ -695,7 +714,7 @@ enum Snapshotter {
              .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory:
             return FixtureFactory.store(for: .running)
         case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
-             .storyOrigin, .storySplit, .storyAI, .finishLineMoment:
+             .storyOrigin, .storySplit, .storyAI, .finishLineMoment, .meetingAway, .meetingAwayFull:
             return FixtureFactory.store(for: .firstRun)
         case .welcomeOpening, .welcomeStep:
             // The welcome is read on a day with nothing in it, which is the

@@ -11,21 +11,29 @@ struct FocusGoalControl: View {
     let day: Date
     let target: TimeInterval
     let dayLabel: String
+    /// From now to the finish line, when the calendar can be read.
+    let plan: CalendarStretch?
 
-    init(store: SessionStore, day: Date, target: TimeInterval, dayLabel: String) {
+    init(store: SessionStore, day: Date, target: TimeInterval, dayLabel: String, plan: CalendarStretch? = nil) {
         self.store = store
         self.clock = store.clock
         self.day = day
         self.target = target
         self.dayLabel = dayLabel
+        self.plan = plan
     }
 
     var body: some View {
         if let progress = snapshot.reading(store: store, day: day, target: target,
                                            includeSources: goalDetailsOpen) {
-            goalProgressButton(progress)
-                .onChange(of: Calendar.current.startOfDay(for: day)) { goalDetailsOpen = false }
-                .onChange(of: editingCards) { if editingCards { goalDetailsOpen = false } }
+            VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                goalProgressButton(progress)
+                    .onChange(of: Calendar.current.startOfDay(for: day)) { goalDetailsOpen = false }
+                    .onChange(of: editingCards) { if editingCards { goalDetailsOpen = false } }
+                if let plan, let words = GoalPlanText(progress: progress, plan: plan) {
+                    GoalPlanRow(plan: plan, words: words)
+                }
+            }
         }
     }
 
@@ -79,6 +87,48 @@ struct FocusGoalControl: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Focus calculation · " + dayLabel)
         }
+    }
+}
+
+/// "1h 34m to go · 2h 20m free": whether the rest of the goal fits round the
+/// day's meetings. Nil once the goal is met, and when no meeting is left
+/// before the finish line, since then there is nothing to plan round.
+struct GoalPlanText: Equatable {
+    let line: String
+    let help: String
+
+    init?(toGo: TimeInterval, plan: CalendarStretch) {
+        guard toGo >= 60, !plan.busy.isEmpty else { return nil }
+        let free = plan.clearSeconds >= 60 ? "\(Tokens.duration(plan.clearSeconds)) free" : "No free time"
+        line = "\(Tokens.duration(toGo)) to go · \(free)"
+        help = "Free time is what your meetings leave before your finish line at \(DateFormats.clockTime(plan.range.end))."
+    }
+
+    init?(progress: DailyProgressSnapshot.Reading, plan: CalendarStretch) {
+        guard progress.detail.hasUsageArchive, !progress.isMet else { return nil }
+        // Whole minutes, so this and the amount counted above it add up to the goal.
+        let counted = TimeInterval((DurationText.wholeSeconds(progress.counted) ?? 0) / 60 * 60)
+        self.init(toGo: progress.target - counted, plan: plan)
+    }
+}
+
+private struct GoalPlanRow: View {
+    let plan: CalendarStretch
+    let words: GoalPlanText
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            MeetingBar(stretch: plan)
+            Text(durations: words.line)
+                .font(Tokens.Typography.body.monospacedDigit())
+                .foregroundStyle(StoryStyle.supportingInk)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, Tokens.Space.xs)
+        .help(words.help)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(DurationText.spoken(in: words.line))
+        .accessibilityHint(words.help)
     }
 }
 

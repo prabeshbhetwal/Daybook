@@ -300,7 +300,8 @@ struct StoryRail: View, Equatable {
                          trailing: trailingLabel) {
             if target > 0 {
                 FocusGoalControl(store: store, day: shownDay, target: target,
-                                 dayLabel: Self.goalsEquationHeading(for: shownDay, isToday: isShowingToday))
+                                 dayLabel: Self.goalsEquationHeading(for: shownDay, isToday: isShowingToday),
+                                 plan: isShowingToday ? store.calendarGlance?.untilFinish : nil)
             } else {
                 Button("Set a Focus Goal") { navigation.openSettings(section: .focus) }
                     .buttonStyle(StoryLinkStyle())
