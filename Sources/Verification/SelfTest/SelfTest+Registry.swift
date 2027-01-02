@@ -372,6 +372,7 @@ extension SelfTest {
             + CalendarReviewRhythmChecks.tests
             + CalendarBreakPomodoroChecks.tests
             + WhatsNewChecks.tests
+            + ActivityChooserInlineChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.
