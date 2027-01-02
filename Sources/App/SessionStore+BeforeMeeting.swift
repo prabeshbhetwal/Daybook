@@ -10,7 +10,7 @@ extension SessionStore {
     }
 
     /// True while calendar reading is on, granted and a qualifying meeting is
-    /// ongoing or near enough that Focus needs the existing ticker to show,
+    /// near enough that Focus needs the existing ticker to show,
     /// count down and clear the card on time even with app recording off.
     var needsBeforeMeetingTicker: Bool {
         guard engine.store.useCalendar,
@@ -29,17 +29,19 @@ extension SessionStore {
         )
     }
 
-    /// True when the clock has crossed a meeting start, end, 3-hour entry,
-    /// 10-minute suggestion threshold or 5-minute warning boundary since the
-    /// last before-meeting evaluation.
+    /// True when the clock has crossed a meeting start, 3-hour entry, 10-minute
+    /// suggestion threshold, or a minute of the session line or the menu bar's
+    /// countdown since the last before-meeting evaluation.
     func beforeMeetingCrossedBoundary(at moment: Date) -> Bool {
         guard engine.store.useCalendar,
               let calendarAccess,
               calendarAccess.authorization.canReadEvents else {
-            return beforeMeetingCard != nil || beforeMeetingSessionLine != nil
+            return beforeMeetingCard != nil || beforeMeetingSessionLine != nil || beforeMeetingMenuMinutes != nil
         }
         let events = calendarAccess.events
         let excluded = engine.store.excludedCalendarIDs
+        if BeforeMeeting.menuBarMinutes(events: events, now: moment, excludedCalendarIDs: excluded)
+            != beforeMeetingMenuMinutes { return true }
         let mode = currentBeforeMeetingMode
         if mode == .idle, !isAway, !isOnBreak, !hasUnresolvedAwayDecision {
             let liveMeeting = BeforeMeeting.nextMeeting(
@@ -69,9 +71,11 @@ extension SessionStore {
     /// threads. Finished work is never offered, nor is work whose "Where were
     /// you?" field is open: it was put down a moment ago. Past the finish line
     /// nothing is: the day is over, so the card keeps only the time until the
-    /// meeting.
+    /// meeting. Nor is anything during a meeting, when that time is not free.
     func beforeMeetingCandidates(at moment: Date) -> [BeforeMeetingCandidate] {
-        guard !isAfterFinishLine(at: moment) else { return [] }
+        guard !isAfterFinishLine(at: moment),
+              !BeforeMeeting.isInMeeting(calendarAccess?.events ?? [], now: moment,
+                                         excludedCalendarIDs: engine.store.excludedCalendarIDs) else { return [] }
         let index = currentContinuationIndex
         let openSteps: [(savedAt: Date, record: SessionRecord, step: SessionNextStep)] = index.latestByActivity.values
             .compactMap { record in
@@ -121,12 +125,25 @@ extension SessionStore {
     /// Called by `CalendarAccess.onUpdated` so Focus and the ticker react
     /// immediately when calendar events arrive, change or clear.
     func handleCalendarUpdate() {
+        keepTurnedOffCalendarsOff()
         refreshBeforeMeeting()
         updateTicker()
     }
 
-    /// Recomputes the idle Focus card and the running-session 5-minute quiet
-    /// line from the in-memory calendar cache. Checks that a qualifying meeting
+    /// A full sync can give a calendar a new identifier, and a turned-off one
+    /// would come back on.
+    private func keepTurnedOffCalendarsOff() {
+        guard engine.store.useCalendar, let calendarAccess else {
+            calendarExclusionMemory.forget()
+            return
+        }
+        let excluded = engine.store.excludedCalendarIDs
+        let replaced = calendarExclusionMemory.replacements(in: calendarAccess.calendars, excluded: excluded)
+        if !replaced.isEmpty { engine.store.excludedCalendarIDs = excluded.union(replaced) }
+    }
+
+    /// Recomputes the idle Focus card, the session's quiet line and the menu
+    /// bar's countdown from the in-memory calendar cache. Checks that a qualifying meeting
     /// exists before touching candidates or the archive, and reuses cached
     /// typical-session lengths across minute ticks.
     func refreshBeforeMeeting(at moment: Date? = nil) {
@@ -144,6 +161,9 @@ extension SessionStore {
         let events = calendarAccess.events
         let excluded = engine.store.excludedCalendarIDs
         let mode = currentBeforeMeetingMode
+        // Whatever is going on, a break and Step Away included: those are when
+        // a meeting is easiest to miss.
+        let minutes = BeforeMeeting.menuBarMinutes(events: events, now: moment, excludedCalendarIDs: excluded)
 
         if mode == .idle, !isAway, !isOnBreak, !hasUnresolvedAwayDecision {
             // Check for a qualifying meeting BEFORE touching candidates or history.
@@ -176,7 +196,7 @@ extension SessionStore {
                 suggestion = nil
             }
             let card = BeforeMeeting.card(meeting: meeting, gap: gap, suggestion: suggestion)
-            publishBeforeMeeting(card: card, sessionLine: nil)
+            publishBeforeMeeting(card: card, sessionLine: nil, menuMinutes: minutes)
         } else if (mode == .running || mode == .paused || mode == .watching),
                   !isAway, !isOnBreak, !hasUnresolvedAwayDecision {
             let line = BeforeMeeting.sessionWarningLine(
@@ -184,9 +204,9 @@ extension SessionStore {
                 now: moment,
                 excludedCalendarIDs: excluded
             )
-            publishBeforeMeeting(card: nil, sessionLine: line)
+            publishBeforeMeeting(card: nil, sessionLine: line, menuMinutes: minutes)
         } else {
-            publishBeforeMeeting(card: nil, sessionLine: nil)
+            publishBeforeMeeting(card: nil, sessionLine: nil, menuMinutes: minutes)
         }
     }
 
@@ -307,7 +327,8 @@ extension SessionStore {
         return history
     }
 
-    private func publishBeforeMeeting(card: BeforeMeetingCard?, sessionLine: String?) {
+    private func publishBeforeMeeting(card: BeforeMeetingCard?, sessionLine: String?, menuMinutes: Int? = nil) {
+        if beforeMeetingMenuMinutes != menuMinutes { beforeMeetingMenuMinutes = menuMinutes }
         if beforeMeetingCard != card { beforeMeetingCard = card }
         if beforeMeetingSessionLine != sessionLine { beforeMeetingSessionLine = sessionLine }
     }

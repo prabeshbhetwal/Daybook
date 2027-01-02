@@ -6,7 +6,7 @@ import Foundation
 protocol CalendarEventReading: AnyObject {
     func authorizationStatus() -> CalendarAuthorizationStatus
     func requestFullAccess(completion: @escaping (Bool) -> Void)
-    /// Runs off the main thread. Reads only calendar identifiers/titles and
+    /// Runs off the main thread. Reads only calendar identifiers, titles and accounts, and
     /// event titles, start/end times, status, availability and current-user
     /// declined state. Calendar content stays in memory only.
     func fetchSnapshot(from start: Date, to end: Date) -> (calendars: [CalendarInfo], events: [CalendarEvent])
@@ -44,8 +44,13 @@ final class EventKitCalendarReader: CalendarEventReading {
         let eventStore = EKEventStore()
         let ekCalendars = eventStore.calendars(for: .event)
         let calendars = ekCalendars
-            .map { CalendarInfo(id: $0.calendarIdentifier, title: $0.title) }
-            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            .map { CalendarInfo(id: $0.calendarIdentifier, title: $0.title, account: $0.source?.title ?? "") }
+            .sorted {
+                // Same-named calendars keep one order from read to read.
+                let byTitle = $0.title.localizedCaseInsensitiveCompare($1.title)
+                if byTitle != .orderedSame { return byTitle == .orderedAscending }
+                return ($0.account, $0.id) < ($1.account, $1.id)
+            }
         guard !ekCalendars.isEmpty else { return ([], []) }
         let predicate = eventStore.predicateForEvents(withStart: start, end: end, calendars: ekCalendars)
         let events = eventStore.events(matching: predicate).compactMap { ek -> CalendarEvent? in
@@ -293,18 +298,18 @@ final class CalendarAccess: ObservableObject {
         }
     }
 
-    /// Drops the old snapshot immediately and fetches fresh events if enabled
-    /// and authorized. Called on `EKEventStoreChanged`, wake, day change and
-    /// time-zone change. Makes zero EventKit calls when off.
+    /// Fetches fresh events if enabled and authorized. Called on
+    /// `EKEventStoreChanged`, wake, day change and time-zone change. What was
+    /// read before stays until the new read lands a moment later: a calendar
+    /// sync posts many changes, and clearing for each made Focus and Settings
+    /// blink. Losing access still clears at once. Makes zero EventKit calls when off.
     func invalidateAndRefreshIfEnabled() {
         guard isEnabled() else {
             let cleared = clearCacheAndObserver(enabled: false)
             if cleared { onUpdated?() }
             return
         }
-        dropSnapshotAndBumpRequest(enabled: true)
         refreshIfNeeded(force: true)
-        onUpdated?()
     }
 
     /// Triggers an off-main-thread read only when calendar use is enabled,
@@ -354,8 +359,8 @@ final class CalendarAccess: ObservableObject {
                       self.authorization.canReadEvents else {
                     return
                 }
-                self.calendars = snapshot.calendars
-                self.events = snapshot.events
+                if self.calendars != snapshot.calendars { self.calendars = snapshot.calendars }
+                if self.events != snapshot.events { self.events = snapshot.events }
                 self.cachedRange = (start, end)
                 self.cachedAt = self.now()
                 self.cancelRenewal?()

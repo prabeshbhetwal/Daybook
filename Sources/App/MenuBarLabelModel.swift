@@ -35,6 +35,9 @@ struct MenuBarDisplay: Equatable {
     /// The break's time left beside the cup, or nil when the setting hides it
     /// (or no break is running). It changes once a minute until the last.
     let breakText: String?
+    /// The time until the next meeting, in its last 5 minutes only. It takes the
+    /// place of the session's, the break's or Pomodoro's time; the glyph stays.
+    let meetingText: String?
     /// Active Pomodoro text in the menu bar, or nil when hidden / inactive / on break.
     let pomodoroText: String?
     /// Order / visibility preference governing how Pomodoro and session time sit together.
@@ -59,7 +62,10 @@ struct MenuBarDisplay: Equatable {
          goal: GoalProgress, showsTime: Bool, dailyTargetsMet: Bool = true,
          breakRemaining: TimeInterval? = nil, showsBreakCountdown: Bool = true,
          agentWaitingCount: Int = 0,
-         pomodoro: MenuBarPomodoroSnapshot? = nil) {
+         pomodoro: MenuBarPomodoroSnapshot? = nil,
+         meetingMinutes: Int? = nil) {
+        // Never its title: the menu bar is on screen while a screen is shared.
+        meetingText = meetingMinutes.map { "Meeting \($0)m" }
         isIdle = state == .idle
         isPaused = state.isPaused
         self.agentWaitingCount = max(0, agentWaitingCount)
@@ -132,6 +138,9 @@ struct MenuBarDisplay: Equatable {
                           ? "1 agent needs your attention"
                           : "\(self.agentWaitingCount) agents need your attention")
         }
+        if let meetingMinutes {
+            spoken.append("Next meeting in \(meetingMinutes) minute\(meetingMinutes == 1 ? "" : "s")")
+        }
         if let breakRemaining {
             let left = BreakCountdown.spoken(remaining: breakRemaining)
             spoken.append(breakRemaining > 0 ? "On a break, \(left)" : left)
@@ -193,7 +202,8 @@ struct MenuBarDisplay: Equatable {
                   breakRemaining: store.isOnBreak ? store.breakRemaining : nil,
                   showsBreakCountdown: store.menuBarShowsBreakCountdown,
                   agentWaitingCount: store.agentWaitingCount,
-                  pomodoro: pomoSnapshot)
+                  pomodoro: pomoSnapshot,
+                  meetingMinutes: store.beforeMeetingMenuMinutes)
     }
 
     /// "5m" while more than a minute is left, "45s" in the last, "Over", then

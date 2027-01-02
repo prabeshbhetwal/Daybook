@@ -29,6 +29,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     case finishLineRibbon, finishLineQuiet, finishLineMoment, finishLineReview, finishLineMorning
     case focusParking, focusParked, focusParkedMultiple
     case beforeMeetingSuggestion, beforeMeetingFreeTimeOnly, beforeMeetingRunningSoon, beforeMeetingSettingsDenied
+    case beforeMeetingSettingsCalendars
 
     var id: String { rawValue }
 
@@ -60,6 +61,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .beforeMeetingFreeTimeOnly: return "Before meeting — under 10 minutes, free time alone"
         case .beforeMeetingRunningSoon: return "Before meeting — quiet line during a session"
         case .beforeMeetingSettingsDenied: return "Settings — Calendar access blocked"
+        case .beforeMeetingSettingsCalendars: return "Settings — Calendars with the same name"
         case .syncAndSharing: return "Settings — Sync and Sharing"
         case .storyArrangeCards: return "Story — arranging cards"
         case .storyArrangeHeld: return "Story — a card held while arranging"
@@ -238,7 +240,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
              .settingsTracking, .settingsAppearance, .settingsData, .settingsUpdates, .settingsAdvanced,
              .settingsActivityRules, .settingsAppCategories, .settingsLabs,
              .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory, .syncAndSharing,
-             .beforeMeetingSettingsDenied:
+             .beforeMeetingSettingsDenied, .beforeMeetingSettingsCalendars:
             return .settings
         case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
              .storyOrigin, .storySplit, .storyAI, .dailyReviewNarrow, .finishLineMoment:
@@ -589,7 +591,7 @@ enum Snapshotter {
             return workspaceStore(for: scenario)
         case .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon:
             return beforeMeetingStore(for: scenario)
-        case .beforeMeetingSettingsDenied:
+        case .beforeMeetingSettingsDenied, .beforeMeetingSettingsCalendars:
             return FixtureFactory.store(for: .running)
         case .focusFirstRun:
             return FixtureFactory.store(for: .firstRun)
@@ -796,7 +798,7 @@ enum Snapshotter {
             // The editor open on the made category, the way "Edit categories…"
             // in a picker lands here.
             navigation.openCategoryEditor(.edit(WorkType(rawValue: Snapshotter.fixtureCategoryID)))
-        case .beforeMeetingSettingsDenied:
+        case .beforeMeetingSettingsDenied, .beforeMeetingSettingsCalendars:
             navigation.jumpToSettingsPanel(section: .focus, panelTitle: "Calendar")
         default:
             if let section = scenario.settingsSection {
@@ -878,7 +880,7 @@ enum Snapshotter {
                                    symbolName: "phone.fill", hue: .green, countsWhileWatching: true)
             ]
         }
-        if item.scenario == .beforeMeetingSettingsDenied {
+        if item.scenario == .beforeMeetingSettingsDenied || item.scenario == .beforeMeetingSettingsCalendars {
             persistence.useCalendar = true
         }
         let dataDirectory = settingsDataDirectory
