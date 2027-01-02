@@ -32,6 +32,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     case beforeMeetingSettingsCalendars, beforeMeetingPomodoro
     case meetingUnderWay, meetingAway, meetingAwayFull, meetingGoalPlan
     case reviewTomorrowCalendar, rhythmUpcomingMeetings
+    case whatsNew
 
     var id: String { rawValue }
 
@@ -66,6 +67,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .beforeMeetingSettingsCalendars: return "Settings — Calendars with the same name"
         case .reviewTomorrowCalendar: return "Day Review — tomorrow's clear time"
         case .rhythmUpcomingMeetings: return "Today — upcoming meetings in Time of day"
+        case .whatsNew: return "What's New — after an update, over the blurred window"
         case .beforeMeetingPomodoro: return "Before meeting — Pomodoro rounds that fit"
         case .syncAndSharing: return "Settings — Sync and Sharing"
         case .storyArrangeCards: return "Story — arranging cards"
@@ -246,7 +248,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
              .storyArrangeCards, .storyArrangeHeld, .storyGoalDetail, .storyAppDetail,
              .storyBriefing, .storyDayMidday, .storyDayEvening,
              .finishLineRibbon, .finishLineQuiet, .finishLineReview, .finishLineMorning, .meetingGoalPlan,
-             .reviewTomorrowCalendar, .rhythmUpcomingMeetings:
+             .reviewTomorrowCalendar, .rhythmUpcomingMeetings, .whatsNew:
             return .story
         case .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsPomodoro, .settingsAutomatic,
              .settingsTracking, .settingsAppearance, .settingsData, .settingsUpdates, .settingsAdvanced,
@@ -618,6 +620,8 @@ enum Snapshotter {
             return beforeMeetingStore(for: scenario)
         case .meetingGoalPlan:
             return meetingGoalPlanStore()
+        case .whatsNew:
+            return dayReadingStore(for: .storyDayMidday)
         case .reviewTomorrowCalendar, .rhythmUpcomingMeetings:
             return reviewRhythmCalendarStore(for: scenario)
         case .beforeMeetingSettingsDenied, .beforeMeetingSettingsCalendars:
@@ -770,6 +774,10 @@ enum Snapshotter {
             // The same for a name: only the scenario that shows one is answered.
             navigation.nameSuggester?.responder = { _ in throw CocoaError(.featureUnsupported) }
         }
+        if scenario == .whatsNew,
+           let whatsNew = WhatsNew(version: AppCoordinator.runningVersion, notes: AppCoordinator.bundledReleaseNotes) {
+            navigation.showWhatsNew(whatsNew)
+        }
         switch scenario {
         case .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview, .dailyReviewPast,
              .dailyReviewSparse, .dailyReviewNarrow,
@@ -854,7 +862,7 @@ enum Snapshotter {
         switch item.scenario {
         case .storyBriefing, .storyDayMidday, .storyDayEvening, .dailyReview, .dailyReviewPast, .dailyReviewSparse,
              .finishLineRibbon, .finishLineQuiet, .finishLineReview, .finishLineMorning,
-             .reviewTomorrowCalendar, .rhythmUpcomingMeetings,
+             .reviewTomorrowCalendar, .rhythmUpcomingMeetings, .whatsNew,
              .historyRail, .projects, .projectsEmpty, .projectSuggestions, .agentHistory, .agentHistoryWeek,
              .agentHistoryQuarter, .agentHistoryEmpty:
             return CGSize(width: width, height: 780.zoomed)

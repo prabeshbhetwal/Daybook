@@ -3,6 +3,27 @@
 All notable user-facing changes to Daybook are documented here.
 This file drives both GitHub Release notes and in-app update descriptions.
 
+## [1.21.0] - 2027-01-02
+
+### What's New
+- After each update, Daybook shows what changed, with every earlier version underneath. Open it again from Settings › About & Updates or the Help menu.
+
+### Your calendar at work
+- A meeting held while you were away is the first answer offered. One tap records it.
+- When a meeting begins, start its session in one tap from Focus or the menu bar.
+- **Today's goals** shows what is left and how much free time your meetings leave.
+- **Day Review** shows tomorrow's meetings and your longest clear stretch.
+- **Time of day** outlines the meetings still to come.
+
+### Breaks and Pomodoro
+- The break menu offers the lengths that end before your next meeting, and break reminders wait until a meeting is over.
+- Pomodoro says how many rounds fit before your next meeting.
+- **Park** stands out in the last five minutes before a meeting.
+
+### Calendar privacy
+- A meeting's name and time are saved only when you choose to record it. Nothing else from your calendar is kept.
+- Calendars you turned off stay off when a sync brings them back.
+
 ## [1.20.2] - 2027-01-01
 
 ### History

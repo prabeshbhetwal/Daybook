@@ -975,6 +975,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         updater.onRelaunch = { [weak self] in self?.machineEvents.markUpdateRelaunch() }
         settings.updater = updater
+        settings.onShowWhatsNew = { [weak self] in self?.showWhatsNew() }
         #endif
         settings.aiCategories = AICategorySource(setting: AIAssignSetting(defaults: .standard), labels: store.aiLabelStore)
         settings.readDiagnostics = { [weak self] in
@@ -1002,6 +1003,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         observeWelcomeEffects()
         rememberWelcomePlace()
         Task { @MainActor in
+            #if !MAS_BUILD
+            self.offerWhatsNew(isExistingInstall: isExistingInstall)
+            #endif
             self.presentWelcomeIfNew()
             self.awayPrompter.start()
             #if DAYBOOK_VERIFICATION

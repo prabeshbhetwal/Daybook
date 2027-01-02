@@ -15,8 +15,8 @@ DEPLOYMENT_TARGET="14.0"
 TARGET_TRIPLE="$(uname -m)-apple-macos${DEPLOYMENT_TARGET}"
 # Raised by scripts/release.sh for each release. The build number must grow:
 # it is what the updater compares.
-APP_VERSION="1.20.2"
-APP_BUILD="50"
+APP_VERSION="1.21.0"
+APP_BUILD="51"
 # The updater checks this feed; the key verifies what it downloads. The
 # matching private key lives in the Keychain (account Daybook).
 UPDATE_FEED_URL="https://github.com/prabeshbhetwal/Daybook/releases/latest/download/appcast.xml"
@@ -548,6 +548,8 @@ if [ "${MAS}" -eq 0 ]; then
   for helper in "${ADAPTER_HELPERS[@]}"; do
     install -m 0644 "${helper}" "${ADAPTER_RES_DIR}/${helper#*/}"
   done
+  # What's New and its version history are read from the release notes.
+  install -m 0644 "${PROJECT_DIR}/CHANGELOG.md" "${RESOURCES_DIR}/CHANGELOG.md"
 fi
 fi # PREBUILT_APP
 

@@ -73,7 +73,8 @@ extension SelfTest {
                 .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon, .beforeMeetingSettingsDenied,
                 .beforeMeetingSettingsCalendars, .beforeMeetingPomodoro,
                 .meetingUnderWay, .meetingAway, .meetingAwayFull, .meetingGoalPlan,
-                .reviewTomorrowCalendar, .rhythmUpcomingMeetings
+                .reviewTomorrowCalendar, .rhythmUpcomingMeetings,
+                .whatsNew
             ]
 
             expect(SnapshotScenario.allCases == required,
